@@ -5,6 +5,7 @@ mod inbound;
 mod auth;
 mod db;
 mod engine;
+mod environments;
 mod mcp;
 mod rooms;
 mod snapshot;
@@ -38,6 +39,7 @@ async fn main() -> anyhow::Result<()> {
     let addr: SocketAddr = std::env::var("PLATEAU_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into()).parse()?;
 
     let db = db::connect(&database_url).await.context("connexion à Postgres")?;
+    environments::start(db.clone()).await?;
     let rooms = Arc::new(rooms::Rooms::new(db.clone()));
     let engine = Arc::new(engine::Engine::default());
     engine.spawn(db.clone(), rooms.clone());
@@ -52,6 +54,7 @@ async fn main() -> anyhow::Result<()> {
 
     let mut app = Router::new()
         .merge(api::router())
+        .merge(environments::router())
         .merge(auth::router())
         .merge(mcp)
         .with_state(state)

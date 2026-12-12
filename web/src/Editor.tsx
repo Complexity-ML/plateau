@@ -531,6 +531,7 @@ function Canvas({
 
       <div className="body">
         <aside className="palette">
+          <a className="env-jump" href={"#/environments/"+project.id}>Environnements ↗</a>
           <button className="add-zone" onClick={addZone}>
             + Zone
           </button>

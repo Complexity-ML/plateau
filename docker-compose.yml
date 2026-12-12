@@ -9,6 +9,7 @@ services:
     environment:
       DATABASE_URL: postgres://plateau:plateau@postgres:5432/plateau
       TEMPORAL_ADDRESS: temporal:7233
+      PLATEAU_SOURCES_JSON: ${PLATEAU_SOURCES_JSON:-}
       PLATEAU_INBOUND_TOKEN: ${PLATEAU_INBOUND_TOKEN:-}
       PLATEAU_LLM_PROJECT: ${PLATEAU_LLM_PROJECT:-}
       PLATEAU_LLM_URL: ${PLATEAU_LLM_URL:-}

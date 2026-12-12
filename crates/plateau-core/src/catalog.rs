@@ -235,6 +235,7 @@ pub fn catalog() -> Vec<CardKind> {
                     opt("medium", "Modèle moyen", None, Some(6.0)),
                     opt("large", "Grand modèle", None, Some(30.0)),
                 ]), json!("medium")),
+                field("use_registry", "Partager les noms et types des capacités du projet avec le modèle", ConfigFieldKind::Bool, json!(false)),
                 field("context", "Contexte supplémentaire", ConfigFieldKind::LongText, json!("")),
                 field("max_steps", "Appels au modèle (1 à 8)", ConfigFieldKind::Number, json!(3)),
             ], free, false),

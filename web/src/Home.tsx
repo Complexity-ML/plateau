@@ -34,6 +34,11 @@ export function Home() {
 
       {error && <div className="banner error">Serveur injoignable : {error}</div>}
 
+      <a className="home-card env-shortcut" href="#/environments">
+        <span><strong>Environnements</strong><small>Explorer les ressources, actions et événements de vos services.</small></span>
+        <span aria-hidden="true">→</span>
+      </a>
+
       <section className="home-card">
         <h2>Nouveau projet</h2>
         <form

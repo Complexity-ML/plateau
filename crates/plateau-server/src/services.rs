@@ -1,0 +1,163 @@
+//! Services ajoutés depuis l'interface : une API (OpenAPI) ou un serveur MCP, avec sa clé.
+//! La clé est chiffrée en base et n'est jamais renvoyée au navigateur.
+use crate::{
+    accounts::Account,
+    api::{ApiError, ApiResult},
+    environments::discovery::{self, Source},
+    AppState,
+};
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    routing::post,
+    Extension, Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::{PgPool, Row};
+use std::time::Duration;
+use uuid::Uuid;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/services", post(connect))
+        .route("/api/services/{id}/refresh", post(refresh))
+}
+
+#[derive(Deserialize)]
+pub struct Connect {
+    pub name: String,
+    /// « openapi » ou « mcp ».
+    pub kind: String,
+    pub url: String,
+    #[serde(default)]
+    pub token: String,
+}
+
+fn bad(e: impl ToString) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, e.to_string())
+}
+
+async fn discover(source: &Source) -> ApiResult<(Value, String)> {
+    tokio::time::timeout(Duration::from_secs(30), discovery::fetch(source))
+        .await
+        .map_err(|_| bad("Le service ne répond pas (30 s)"))?
+        .map_err(|e| bad(format!("Connexion impossible : {e}")))
+}
+
+async fn connect(
+    Extension(me): Extension<Account>,
+    State(s): State<AppState>,
+    Json(body): Json<Connect>,
+) -> ApiResult<Json<Value>> {
+    let name = body.name.trim();
+    if name.is_empty() || name.len() > 120 {
+        return Err(bad("Nom requis (120 caractères maximum)"));
+    }
+    if !matches!(body.kind.as_str(), "openapi" | "mcp") {
+        return Err(bad("Type de service inconnu"));
+    }
+    let token = body.token.trim().to_string();
+    let source = Source {
+        id: String::new(),
+        name: name.into(),
+        kind: body.kind.clone(),
+        url: body.url.trim().into(),
+        token: token.clone(),
+        base: String::new(),
+    };
+    let (data, base) = discover(&source).await?;
+    let secret = if token.is_empty() {
+        None
+    } else {
+        Some(crate::secrets::seal(&token).map_err(bad)?)
+    };
+    let id = Uuid::new_v4();
+    let r = sqlx::query("INSERT INTO environments(id,name,kind,capabilities,revision,synced_at,owner_id,url,base_url,secret)
+        SELECT $1,$2,$3,$4,1,now(),$5,$6,$7,$8 WHERE (SELECT count(*) FROM environments WHERE owner_id=$5)<100")
+        .bind(id).bind(name).bind(&body.kind).bind(sqlx::types::Json(&data)).bind(me.id)
+        .bind(&source.url).bind(&base).bind(secret)
+        .execute(&s.db).await?;
+    if r.rows_affected() == 0 {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "Limite de 100 services atteinte".into(),
+        ));
+    }
+    Ok(Json(
+        json!({"id": id, "total": data.as_array().map_or(0, Vec::len)}),
+    ))
+}
+
+async fn refresh(
+    Extension(me): Extension<Account>,
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let owned: bool = sqlx::query_scalar(
+        "SELECT owns_environment(e,$2) FROM environments e WHERE id=$1 AND url IS NOT NULL",
+    )
+    .bind(id)
+    .bind(me.id)
+    .fetch_optional(&s.db)
+    .await?
+    .unwrap_or(false);
+    let source = match source_of(&s.db, id).await.map_err(bad)? {
+        Some(src) if owned => src,
+        _ => {
+            return Err(ApiError(
+                StatusCode::NOT_FOUND,
+                "Service introuvable".into(),
+            ))
+        }
+    };
+    match discover(&source).await {
+        Ok((data, base)) => {
+            sqlx::query("UPDATE environments SET capabilities=$2,base_url=$3,error=NULL,synced_at=now(),revision=revision+CASE WHEN capabilities<>$2 THEN 1 ELSE 0 END WHERE id=$1")
+                .bind(id).bind(sqlx::types::Json(data)).bind(base).execute(&s.db).await?;
+            Ok(StatusCode::NO_CONTENT)
+        }
+        Err(e) => {
+            sqlx::query("UPDATE environments SET error=$2 WHERE id=$1")
+                .bind(id)
+                .bind(&e.1)
+                .execute(&s.db)
+                .await?;
+            Err(e)
+        }
+    }
+}
+
+/// Le service à appeler pour un registre : ajouté depuis l'interface (adresse + clé en base)
+/// ou configuré sur le serveur (PLATEAU_SOURCES_JSON).
+pub async fn source_of(db: &PgPool, id: Uuid) -> anyhow::Result<Option<Source>> {
+    let Some(row) = sqlx::query(
+        "SELECT name,kind,url,base_url,secret,source_key FROM environments WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?
+    else {
+        return Ok(None);
+    };
+    if let Some(key) = row.get::<Option<String>, _>("source_key") {
+        return Ok(crate::environments::sources()?
+            .into_iter()
+            .find(|s| s.id == key));
+    }
+    let Some(url) = row.get::<Option<String>, _>("url") else {
+        return Ok(None);
+    };
+    let token = match row.get::<Option<Vec<u8>>, _>("secret") {
+        Some(sealed) => crate::secrets::open(&sealed)?,
+        None => String::new(),
+    };
+    Ok(Some(Source {
+        id: id.to_string(),
+        name: row.get("name"),
+        kind: row.get("kind"),
+        url,
+        token,
+        base: row.get::<Option<String>, _>("base_url").unwrap_or_default(),
+    }))
+}

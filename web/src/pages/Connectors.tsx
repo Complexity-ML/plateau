@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CopyIcon, PlugIcon, RefreshCwIcon, UnplugIcon } from "lucide-react";
+import { CopyIcon, PlugIcon, RefreshCwIcon, SparklesIcon, UnplugIcon } from "lucide-react";
 import { toast } from "sonner";
 import { api, type User, type Grant } from "@/api";
 import { AppShell } from "@/components/app-shell";
@@ -18,6 +18,7 @@ export function ConnectorsPage({user,onLogout}:{user:User;onLogout:()=>void}) {
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const [pending,setPending] = useState<{grant:Grant; revoke:boolean}>();
+  const claude = data?.grants.some(g=>/claude/i.test(g.name));
   async function load() {
     try { setData(await api.connectors()); setError(""); }
     catch (e) { setError(String(e)); }
@@ -42,10 +43,37 @@ export function ConnectorsPage({user,onLogout}:{user:User;onLogout:()=>void}) {
   return <AppShell user={user} onLogout={onLogout} title="Connecteurs" section="connectors"
     actions={<Button variant="outline" size="sm" onClick={()=>void load()}><RefreshCwIcon/> Actualiser</Button>}>
     <div className="flex w-full max-w-4xl flex-col gap-6">
-      <Card>
+      <div className="grid gap-4 md:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex flex-wrap items-center gap-2">
+              <span className="grid size-7 place-items-center rounded-md bg-[#D97757] text-white"><SparklesIcon className="size-4"/></span>
+              Claude
+              <Badge variant="secondary">Recommandé</Badge>
+              {claude && <Badge variant="outline" className="border-emerald-300 text-emerald-700 dark:border-emerald-800 dark:text-emerald-300">Connecté</Badge>}
+            </CardTitle>
+            <CardDescription>Claude pilote Plateau avec votre compte : il lit vos projets, modifie les canevas et propose des exécutions selon les droits ci-dessous. Aucune clé API : c’est votre abonnement Claude qui sert.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ol className="grid list-decimal gap-2 pl-5 text-sm">
+              <li>Dans Claude (web, bureau ou mobile), ouvrez <strong>Paramètres → Connecteurs</strong>, puis <strong>Ajouter un connecteur personnalisé</strong>.</li>
+              <li>Nommez-le « Plateau » et collez l’adresse ci-dessous.</li>
+              <li>Cliquez sur <strong>Se connecter</strong>, identifiez-vous avec votre compte Plateau et autorisez l’accès.</li>
+              <li>Revenez ici pour choisir ce que Claude a le droit de faire.</li>
+            </ol>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><PlugIcon className="size-4"/>ChatGPT, Codex et autres</CardTitle>
+            <CardDescription>Tout assistant qui accepte un serveur MCP distant avec connexion OAuth : ajoutez la même adresse dans ses réglages de connecteurs, puis autorisez l’accès avec votre compte Plateau.</CardDescription>
+          </CardHeader>
+          <CardContent className="text-sm text-muted-foreground">Chaque assistant autorisé apparaît ci-dessous avec ses propres droits. Vous pouvez le révoquer à tout moment.</CardContent>
+        </Card>
+      </div>
+      <Card size="sm">
         <CardHeader>
-          <CardTitle>Connecter un assistant à Plateau</CardTitle>
-          <CardDescription>Dans Codex, Claude ou ChatGPT, ajoutez ce serveur MCP distant, puis autorisez l’accès avec votre compte Plateau.</CardDescription>
+          <CardTitle>Adresse du connecteur Plateau</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-3">
           <code className="grow break-all rounded-md bg-muted px-3 py-2 text-sm">{data?.url ?? "…"}</code>
@@ -57,13 +85,13 @@ export function ConnectorsPage({user,onLogout}:{user:User;onLogout:()=>void}) {
       </Card>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div>
-        <h2 className="text-lg font-semibold">Applications autorisées {data && <Badge variant="secondary">{data.grants.length}</Badge>}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Ces applications peuvent consulter vos projets et environnements. Selon vos droits, elles peuvent aussi proposer une exécution ou arrêter un flux. Chaque lancement reste soumis à validation.</p>
+        <h2 className="text-lg font-semibold">Assistants autorisés {data && <Badge variant="secondary">{data.grants.length}</Badge>}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Ces assistants peuvent consulter vos projets et services. Selon vos droits, ils peuvent aussi proposer une exécution ou arrêter un flux. Chaque lancement reste soumis à validation.</p>
       </div>
       {!data && !error && <Skeleton className="h-36 w-full"/>}
       {data?.grants.length===0 && <Empty className="border border-dashed"><EmptyHeader>
-        <EmptyTitle>Aucune application autorisée</EmptyTitle>
-        <EmptyDescription>Votre assistant apparaîtra ici après la connexion OAuth.</EmptyDescription>
+        <EmptyTitle>Aucun assistant autorisé</EmptyTitle>
+        <EmptyDescription>Suivez les étapes ci-dessus : Claude apparaîtra ici dès que vous aurez autorisé l’accès.</EmptyDescription>
       </EmptyHeader></Empty>}
       {data?.grants.map(g=><Card key={g.id}>
         <CardHeader>
@@ -95,7 +123,7 @@ export function ConnectorsPage({user,onLogout}:{user:User;onLogout:()=>void}) {
           <Button variant="outline" size="sm" className="text-destructive" disabled={busy} onClick={()=>setPending({grant:g,revoke:true})}><UnplugIcon/> Révoquer l’accès</Button>
         </CardContent>
       </Card>)}
-      <p className="text-sm text-muted-foreground">Pour associer un service ou importer une description OpenAPI, ouvrez <a className="underline" href="#/environments">Environnements</a>.</p>
+      <p className="text-sm text-muted-foreground">Pour connecter une API ou un serveur MCP que vos canevas appellent, ouvrez <a className="underline" href="#/services">Services</a>.</p>
     </div>
     <Dialog open={!!pending} onOpenChange={open=>{if(!open)setPending(undefined);}}>
       {pending && <DialogContent>

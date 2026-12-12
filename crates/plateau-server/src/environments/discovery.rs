@@ -20,8 +20,18 @@ pub struct Source {
     pub url: String,
     #[serde(default)]
     pub token: String,
+    /// Adresse de base des opérations OpenAPI (servers[0].url), sinon l'origine du document.
     #[serde(default)]
-    pub allowed_reads: Vec<String>,
+    pub base: String,
+}
+
+/// Lecture (GET, HEAD, outil MCP en lecture seule) ou écriture (tout le reste).
+pub fn access_of(item: &Value) -> &'static str {
+    if item["access"].as_str() == Some("read") {
+        "read"
+    } else {
+        "write"
+    }
 }
 
 fn keys(v: &Value) -> Vec<&str> {
@@ -87,7 +97,12 @@ fn openapi(doc: &Value) -> Result<Vec<Value>> {
                         }
                     }
                 }
-                items.push(json!({"id":format!("{section}:{id}"),"kind":if section=="webhooks" {"event"} else {"action"},"name":name,"description":id,"fields":fields,"related":links}));
+                let access = if matches!(method, "get" | "head") {
+                    "read"
+                } else {
+                    "write"
+                };
+                items.push(json!({"id":format!("{section}:{id}"),"kind":if section=="webhooks" {"event"} else {"action"},"name":name,"description":id,"fields":fields,"related":links,"access":access}));
             }
         }
     }
@@ -110,6 +125,7 @@ fn manifest(doc: &Value) -> Result<Vec<Value>> {
             "state",
             "fields",
             "related",
+            "access",
         ] {
             if let Some(v) = item.get(key) {
                 if matches!(key, "fields" | "related") {
@@ -176,7 +192,12 @@ async fn mcp(source: &Source, client: reqwest::Client) -> Result<Value> {
     if info.capabilities.tools.is_some() {
         for tool in peer.list_all_tools_with_max_pages(20).await?.items {
             let t = serde_json::to_value(tool)?;
-            items.push(json!({"id":format!("tool:{}",t["name"].as_str().unwrap_or_default()),"name":t["name"],"kind":"action","description":t["description"],"fields":keys(&t["inputSchema"]["properties"])}));
+            let access = if t["annotations"]["readOnlyHint"].as_bool() == Some(true) {
+                "read"
+            } else {
+                "write"
+            };
+            items.push(json!({"id":format!("tool:{}",t["name"].as_str().unwrap_or_default()),"name":t["name"],"kind":"action","description":t["description"],"fields":keys(&t["inputSchema"]["properties"]),"access":access}));
         }
     }
     if info.capabilities.resources.is_some() {
@@ -196,111 +217,195 @@ async fn mcp(source: &Source, client: reqwest::Client) -> Result<Value> {
     checked(items)
 }
 
-pub async fn fetch(source: &Source) -> Result<Value> {
-    let url = reqwest::Url::parse(&source.url)?;
+/// Les services ajoutés depuis l'interface ne peuvent pas viser le réseau interne du serveur,
+/// sauf si l'instance l'autorise explicitement (tests, auto-hébergement).
+pub fn check_url(raw: &str) -> Result<reqwest::Url> {
+    let url = reqwest::Url::parse(raw).context("Adresse invalide")?;
+    let private_ok = std::env::var("PLATEAU_ALLOW_PRIVATE_SERVICES").is_ok_and(|v| v == "1");
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+    let private = host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".internal")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
+            std::net::IpAddr::V4(v) => {
+                v.is_private()
+                    || v.is_loopback()
+                    || v.is_link_local()
+                    || v.is_unspecified()
+                    || v.is_broadcast()
+            }
+            std::net::IpAddr::V6(v) => {
+                v.is_loopback()
+                    || v.is_unspecified()
+                    || (v.segments()[0] & 0xfe00) == 0xfc00
+                    || (v.segments()[0] & 0xffc0) == 0xfe80
+            }
+        });
+    ensure!(!private || private_ok, "Adresse interne refusée");
     ensure!(
-        url.scheme() == "https"
-            || (url.scheme() == "http"
-                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))),
+        url.scheme() == "https" || (private_ok && url.scheme() == "http"),
         "HTTPS requis"
     );
-    let client = reqwest::Client::builder()
+    Ok(url)
+}
+
+fn client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .build()?;
-    if source.kind == "mcp" {
-        return mcp(source, client).await;
+        .timeout(std::time::Duration::from_secs(20))
+        .build()?)
+}
+
+async fn body(mut res: reqwest::Response, max: usize) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    while let Some(chunk) = res.chunk().await? {
+        ensure!(data.len() + chunk.len() <= max, "Réponse trop volumineuse");
+        data.extend_from_slice(&chunk);
     }
-    let mut get = client.get(url);
+    Ok(data)
+}
+
+/// Découvre les capacités. Pour OpenAPI, renvoie aussi l'adresse de base des opérations.
+pub async fn fetch(source: &Source) -> Result<(Value, String)> {
+    let url = check_url(&source.url)?;
+    if source.kind == "mcp" {
+        return Ok((mcp(source, client()?).await?, source.url.clone()));
+    }
+    let mut get = client()?.get(url.clone());
     if !source.token.is_empty() {
         get = get.bearer_auth(&source.token);
     }
-    let mut res = get.send().await?.error_for_status()?;
-    ensure!(res.status().is_success(), "Réponse HTTP inattendue");
-    let mut data = Vec::new();
-    while let Some(chunk) = res.chunk().await? {
-        ensure!(
-            data.len() + chunk.len() <= 2_097_152,
-            "Source trop volumineuse"
-        );
-        data.extend_from_slice(&chunk);
-    }
-    parse(&source.kind, &serde_json::from_slice(&data)?)
+    let res = get.send().await?.error_for_status()?;
+    let doc: Value = serde_json::from_slice(&body(res, 2_097_152).await?)?;
+    let base = doc["servers"][0]["url"]
+        .as_str()
+        .and_then(|s| url.join(s).ok())
+        .map(|u| u.to_string())
+        .unwrap_or_else(|| {
+            format!(
+                "{}://{}",
+                url.scheme(),
+                url.host_str()
+                    .map(|h| match url.port() {
+                        Some(p) => format!("{h}:{p}"),
+                        None => h.to_string(),
+                    })
+                    .unwrap_or_default()
+            )
+        });
+    Ok((parse(&source.kind, &doc)?, base))
 }
 
 impl Source {
-    pub fn allows(&self, id: &str) -> bool {
-        self.allowed_reads.iter().any(|a| a == id)
-            && ((self.kind == "mcp" && id.starts_with("tool:"))
-                || (self.kind == "openapi"
-                    && id.strip_prefix("paths:GET /").is_some_and(|p| {
-                        p.chars()
-                            .all(|c| c.is_ascii_alphanumeric() || "/_-.".contains(c))
-                            && !p.contains("..")
-                            && !p.starts_with('/')
-                    })))
-    }
-    pub async fn read(&self, id: &str, args: serde_json::Map<String, Value>) -> Result<Value> {
-        ensure!(self.allows(id), "Opération non autorisée");
-        let mut url = reqwest::Url::parse(&self.url)?;
-        ensure!(
-            url.scheme() == "https"
-                || (url.scheme() == "http"
-                    && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))),
-            "HTTPS requis"
-        );
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+    /// Appelle une opération : outil MCP, ou requête HTTP décrite par OpenAPI.
+    /// Les champs utilisés dans le chemin ({id}) y sont placés, les autres vont en
+    /// paramètres d'URL (GET, HEAD, DELETE) ou en corps JSON.
+    pub async fn call(&self, id: &str, args: serde_json::Map<String, Value>) -> Result<Value> {
         if self.kind == "mcp" {
+            let name = id.strip_prefix("tool:").context("Outil MCP attendu")?;
+            check_url(&self.url)?;
             let mut config = StreamableHttpClientTransportConfig::with_uri(self.url.clone());
             if !self.token.is_empty() {
                 config = config.auth_header(self.token.clone());
             }
             let peer = ClientConfig::default()
-                .serve(StreamableHttpClientTransport::with_client(client, config))
+                .serve(StreamableHttpClientTransport::with_client(
+                    client()?,
+                    config,
+                ))
                 .await?;
             let result = peer
                 .call_tool(
-                    rmcp::model::CallToolRequestParams::new(id[5..].to_string())
-                        .with_arguments(args),
+                    rmcp::model::CallToolRequestParams::new(name.to_string()).with_arguments(args),
                 )
                 .await?;
             peer.cancel().await?;
-            ensure!(!result.is_error.unwrap_or(false), "Échec de l’outil MCP");
+            ensure!(
+                !result.is_error.unwrap_or(false),
+                "L’outil MCP a renvoyé une erreur"
+            );
             return Ok(result
                 .structured_content
                 .unwrap_or_else(|| json!(result.content)));
         }
-        url.set_path(&id["paths:GET ".len()..]);
-        url.set_query(None);
-        for (k, v) in args {
-            ensure!(
-                v.is_string() || v.is_number() || v.is_boolean(),
-                "Paramètre GET non scalaire"
-            );
-            url.query_pairs_mut().append_pair(
-                &k,
-                &v.as_str()
+        let (method, path) = id
+            .strip_prefix("paths:")
+            .and_then(|r| r.split_once(' '))
+            .context("Opération OpenAPI attendue")?;
+        ensure!(
+            path.starts_with('/') && !path.contains(".."),
+            "Chemin invalide"
+        );
+        let mut rest = args;
+        let mut filled = String::new();
+        for (i, part) in path.split('/').enumerate() {
+            if i > 0 {
+                filled.push('/');
+            }
+            if let Some(name) = part.strip_prefix('{').and_then(|p| p.strip_suffix('}')) {
+                let v = rest
+                    .remove(name)
+                    .with_context(|| format!("Champ « {name} » manquant"))?;
+                let text = v
+                    .as_str()
                     .map(str::to_string)
-                    .unwrap_or_else(|| v.to_string()),
-            );
+                    .unwrap_or_else(|| v.to_string());
+                filled.extend(url_escape(&text));
+            } else {
+                filled.push_str(part);
+            }
         }
-        let mut req = client.get(url);
+        let base = if self.base.is_empty() {
+            &self.url
+        } else {
+            &self.base
+        };
+        let mut url = check_url(&format!("{}{}", base.trim_end_matches('/'), filled))?;
+        let method = reqwest::Method::from_bytes(method.as_bytes())?;
+        let in_query = matches!(
+            method,
+            reqwest::Method::GET | reqwest::Method::HEAD | reqwest::Method::DELETE
+        );
+        if in_query {
+            for (k, v) in &rest {
+                let text = v
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| v.to_string());
+                url.query_pairs_mut().append_pair(k, &text);
+            }
+        }
+        let mut req = client()?.request(method, url);
+        if !in_query && !rest.is_empty() {
+            req = req.json(&Value::Object(rest));
+        }
         if !self.token.is_empty() {
             req = req.bearer_auth(&self.token)
         }
-        let mut res = req.send().await?;
-        ensure!(res.status().is_success(), "Lecture impossible");
-        let mut bytes = Vec::new();
-        while let Some(chunk) = res.chunk().await? {
-            ensure!(
-                bytes.len() + chunk.len() <= 1_048_576,
-                "Réponse trop longue"
-            );
-            bytes.extend(chunk);
-        }
-        Ok(serde_json::from_slice(&bytes)?)
+        let res = req.send().await?;
+        let status = res.status();
+        let bytes = body(res, 1_048_576).await?;
+        let value = serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+        ensure!(status.is_success(), "Le service a répondu {status}");
+        Ok(value)
     }
+}
+
+fn url_escape(s: &str) -> impl Iterator<Item = char> + '_ {
+    s.bytes().flat_map(|b| {
+        let keep = b.is_ascii_alphanumeric() || b"-_.~".contains(&b);
+        let text = if keep {
+            (b as char).to_string()
+        } else {
+            format!("%{b:02X}")
+        };
+        text.chars().collect::<Vec<_>>()
+    })
 }
 
 #[cfg(test)]
@@ -327,6 +432,8 @@ mod tests {
         assert_eq!(list[0]["related"], json!(["schema:Job"]));
         assert_eq!(list[1]["fields"], json!(["ref"]));
         assert_eq!(list[2]["kind"], "event");
+        assert_eq!(list[0]["access"], "read");
+        assert_eq!(list[2]["access"], "write");
         assert!(parse("openapi", &json!({"paths":{}})).is_err());
     }
 }

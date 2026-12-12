@@ -295,7 +295,8 @@ out(quality::decide(&self.state,uuid(&a.project_id,"project_id")?,uuid(&a.review
         let builtins=environments::palette::builtins(None,true);
         let cards:Vec<_>=plateau_core::catalog().into_iter().filter(|k|builtins.contains(&k.id.as_str())||k.id.starts_with("source_")).map(|k|{
             let execution=match k.id.as_str(){
-                "source_action"=>"lecture autorisée dans get_project_palette",
+                "source_action"=>"lecture du service, exécutée directement",
+                "source_write"=>"écriture du service, validation humaine dans Plateau (ou bornes)",
                 "source_resource"=>"projection des champs reçus",
                 "source_event"=>"réception si activée ou événement manuel",
                 _=>"moteur Plateau"

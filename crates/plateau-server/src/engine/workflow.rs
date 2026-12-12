@@ -20,6 +20,8 @@ use super::cards::CardOutcome;
 pub enum Role {
     Normal,
     Human,
+    /// Écriture vers un service : validation humaine avant l'appel (hors séquence bornée).
+    Approve,
     Wait { secs: u64 },
     Bounds(BoundsPolicy),
     Verify,
@@ -204,6 +206,20 @@ async fn execute(ctx: &mut WorkflowContext<FlowWorkflow>, input: &RunInput) -> W
                         store(&mut outputs, &step.id, &o);
                     }
                     Some(false) => report(ctx, input, &step.id, "refused", "la branche s'arrête ici", BTreeMap::new()).await?,
+                }
+            }
+            Role::Approve => {
+                report(ctx, input, &step.id, "waiting", "Écriture vers le service : validez pour l'envoyer", BTreeMap::from([("preview".into(), value.clone())])).await?;
+                match wait_decision(ctx, &step.id).await? {
+                    None => return Ok(Err(Halt::Stopped(stopped(ctx).unwrap_or_default()))),
+                    Some(true) => {
+                        let outcome = run_card(ctx, input, resolved, value).await?;
+                        if !outcome.ok {
+                            return Ok(Err(Halt::Failed(format!("{} : {}", step.label, outcome.message))));
+                        }
+                        store(&mut outputs, &step.id, &outcome.outputs);
+                    }
+                    Some(false) => report(ctx, input, &step.id, "refused", "écriture refusée, la branche s'arrête ici", BTreeMap::new()).await?,
                 }
             }
             Role::Wait { secs } => {

@@ -1,4 +1,4 @@
-use super::{discovery::Source, sources};
+use super::discovery::{self, Source};
 use crate::{api::ApiResult, AppState};
 use anyhow::{ensure, Context, Result};
 use axum::{
@@ -13,15 +13,16 @@ use uuid::Uuid;
 pub async fn list(State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     Ok(Json(for_project(&s.db, id).await?))
 }
-fn binding(item: &Value, source: Option<&Source>) -> (&'static str, &'static str) {
+fn binding(item: &Value, callable: bool) -> (&'static str, &'static str) {
     match item["kind"].as_str() {
         Some("event") => ("source_event", "Événement à transmettre"),
         Some("resource") if item["fields"].as_array().is_some_and(|a| !a.is_empty()) => {
             ("source_resource", "Projection des champs reçus")
         }
-        Some("action") if source.is_some_and(|s| s.allows(item["id"].as_str().unwrap_or(""))) => {
-            ("source_action", "Lecture autorisée")
+        Some("action") if callable && discovery::access_of(item) == "read" => {
+            ("source_action", "Lecture")
         }
+        Some("action") if callable => ("source_write", "Écriture · validation humaine"),
         _ => ("", "Description seule"),
     }
 }
@@ -46,28 +47,26 @@ pub fn builtins(id: Option<Uuid>, beta: bool) -> Vec<&'static str> {
     ids
 }
 pub async fn for_project(db: &PgPool, project: Uuid) -> Result<Value> {
-    let available = sources()?;
     let beta =
         sqlx::query_scalar("SELECT beta_bounded FROM projects WHERE id=$1 AND archived_at IS NULL")
             .bind(project)
             .fetch_one(db)
             .await?;
-    let rows=sqlx::query("SELECT e.id,e.name,e.source_key,e.kind,e.capabilities,e.error FROM environments e JOIN project_environments p ON p.environment_id=e.id WHERE p.project_id=$1 ORDER BY e.name,e.id").bind(project).fetch_all(db).await?;
+    let rows=sqlx::query("SELECT e.id,e.name,e.kind,e.capabilities,e.error,(e.url IS NOT NULL OR e.source_key IS NOT NULL) AS callable FROM environments e JOIN project_environments p ON p.environment_id=e.id WHERE p.project_id=$1 ORDER BY e.name,e.id").bind(project).fetch_all(db).await?;
     let mut entries = vec![];
     for row in rows {
         let id: Uuid = row.get("id");
-        let key: Option<String> = row.get("source_key");
-        let source = available.iter().find(|s| Some(&s.id) == key.as_ref());
         let error: Option<String> = row.get("error");
+        let callable = row.get::<bool, _>("callable");
         let capabilities: Value = row.get("capabilities");
         let mut cards = vec![];
         for item in capabilities.as_array().into_iter().flatten() {
             let (kind, mode) = if error.is_none() {
-                binding(item, source)
+                binding(item, callable)
             } else {
-                ("", "Source indisponible")
+                ("", "Service indisponible")
             };
-            cards.push(json!({"label":item["name"],"type":item["kind"],"kind":kind,"mode":mode,"fields":item["fields"],"config":{"environmentId":id,"capabilityId":item["id"]}}));
+            cards.push(json!({"label":item["name"],"type":item["kind"],"kind":kind,"mode":mode,"fields":item["fields"],"access":item["access"],"config":{"environmentId":id,"capabilityId":item["id"]}}));
         }
         entries.push(json!({"id":id,"name":row.get::<String,_>("name"),"kind":row.get::<String,_>("kind"),"cards":cards,"error":error}));
     }
@@ -84,16 +83,15 @@ pub async fn resolve(
         card.config
             .get(k)
             .and_then(Value::as_str)
-            .context("Association à la source absente")
+            .context("Association au service absente")
     };
     let id = Uuid::parse_str(val("environmentId")?)?;
     let cap = val("capabilityId")?;
-    let row=sqlx::query("SELECT e.source_key,c.item FROM environments e JOIN project_environments p ON p.environment_id=e.id CROSS JOIN LATERAL jsonb_array_elements(e.capabilities) c(item) WHERE p.project_id=$1 AND e.id=$2 AND e.error IS NULL AND c.item->>'id'=$3").bind(project).bind(id).bind(cap).fetch_optional(db).await?.context("Source détachée, indisponible ou capacité retirée")?;
+    let row=sqlx::query("SELECT c.item FROM environments e JOIN project_environments p ON p.environment_id=e.id CROSS JOIN LATERAL jsonb_array_elements(e.capabilities) c(item) WHERE p.project_id=$1 AND e.id=$2 AND e.error IS NULL AND c.item->>'id'=$3").bind(project).bind(id).bind(cap).fetch_optional(db).await?.context("Service détaché, indisponible ou opération retirée")?;
     let item: Value = row.get("item");
-    let key: Option<String> = row.get("source_key");
-    let source = sources()?.into_iter().find(|s| Some(&s.id) == key.as_ref());
+    let source = crate::services::source_of(db, id).await?;
     ensure!(
-        binding(&item, source.as_ref()).0 == card.kind,
+        binding(&item, source.is_some()).0 == card.kind,
         "Opération indisponible pour ce projet"
     );
     Ok((item, source))
@@ -133,17 +131,17 @@ pub async fn execute(
             }
             Ok(Value::Array(result))
         }
-        "source_action" => {
+        "source_action" | "source_write" => {
             let src = source.context("Service absent")?;
             let data = tokio::time::timeout(
-                std::time::Duration::from_secs(20),
-                src.read(
+                std::time::Duration::from_secs(25),
+                src.call(
                     item["id"].as_str().context("Opération absente")?,
                     extract(&input)?,
                 ),
             )
             .await?
-            .map_err(|_| anyhow::anyhow!("Échec de la lecture distante"))?;
+            .map_err(|e| anyhow::anyhow!("Échec de l’appel : {e}"))?;
             ensure!(
                 serde_json::to_vec(&data)?.len() <= 1_048_576,
                 "Résultat trop volumineux"

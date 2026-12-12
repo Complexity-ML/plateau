@@ -5,7 +5,7 @@ import "@xyflow/react/dist/style.css";
 import "./index.css";
 import "./styles.css";
 import { api, type Me } from "./api";
-import { Environments } from "./Environments";
+import { Services } from "./Services";
 import { Login } from "./Login";
 import { Editor } from "./Editor";
 import { ProjectsPage } from "./pages/Projects";
@@ -58,8 +58,9 @@ function App() {
   if (!me) return null;
   if (!me.user) return <Login me={me} onDone={refresh} />;
   const user = me.user;
-  const env = hash.match(/^#\/environments(?:\/([0-9a-f-]{36}))?$/);
-  if (env) return <Environments user={user} projectId={env[1]} onLogout={refresh} />;
+  // « environments » : ancienne adresse de la page Services.
+  const env = hash.match(/^#\/(?:services|environments)(?:\/([0-9a-f-]{36}))?$/);
+  if (env) return <Services user={user} projectId={env[1]} onLogout={refresh} />;
   const m = hash.match(/^#\/p\/([0-9a-f-]{36})/);
   if (m) return <Editor key={m[1]} projectId={m[1]} />;
   if (hash === "#/connectors") return <ConnectorsPage user={user} onLogout={refresh} />;

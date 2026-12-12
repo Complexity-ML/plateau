@@ -128,6 +128,7 @@ pub fn roles(plan: &Plan) -> BTreeMap<String, Role> {
         .map(|c| {
             let role = match c.kind.as_str() {
                 "human_approval" => Role::Human,
+                "source_write" => Role::Approve,
                 "wait" => Role::Wait { secs: parse_duration(c.config.get("duration").and_then(Value::as_str).unwrap_or("10s")) },
                 "bounds" => Role::Bounds(BoundsPolicy::from_config(&c.config)),
                 "verify" => Role::Verify,

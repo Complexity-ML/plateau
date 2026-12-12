@@ -13,6 +13,8 @@ mod environments;
 mod mcp;
 mod rooms;
 mod quality;
+mod secrets;
+mod services;
 mod snapshot;
 mod teams;
 
@@ -65,6 +67,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(connectors::router())
         .merge(invitations::router())
         .merge(environments::router())
+        .merge(services::router())
         .merge(accounts::router())
         .layer(axum::middleware::from_fn_with_state(state.clone(), accounts::guard));
 

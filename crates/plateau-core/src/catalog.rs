@@ -168,7 +168,8 @@ pub fn catalog() -> Vec<CardKind> {
              vec![],vec![port("out","Événement",Event)],vec![],free,false),
         card("source_event",Trigger,"Événement associé","Reçoit un événement transmis au point de réception de la carte. Aucun abonnement externe automatique.","trigger",vec![],vec![port("out","Événement",Event)],vec![inbound()],free,false),
         card("source_resource",Data,"Projection de champs","Extrait des données reçues les champs décrits par la source. Aucune lecture de lignes distantes.","data",vec![port("in","Objet ou liste",Event)],vec![port("out","Lignes",Table)],vec![],free,false),
-        card("source_action",Compute,"Opération du service","Appelle une opération explicitement autorisée sur le serveur avec les champs reçus.","api",vec![port("in","Paramètres",Event)],vec![port("out","Résultat",Event)],vec![],free,false),
+        card("source_action",Compute,"Lecture du service","Appelle une opération de lecture du service avec les champs reçus.","api",vec![port("in","Paramètres",Event)],vec![port("out","Résultat",Event)],vec![],free,false),
+        card("source_write",Compute,"Écriture du service","Appelle une opération qui modifie le service. Le flux attend une validation humaine, sauf dans une séquence bornée.","api",vec![port("in","Paramètres",Event)],vec![port("out","Résultat",Event)],vec![],free,true),
         // ---- Déclencheurs
         card("webhook", Trigger, "Webhook", "Reçoit un appel HTTP et émet un événement.", "trigger",
             vec![], vec![port("out", "Requête", Event)],

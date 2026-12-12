@@ -631,8 +631,8 @@ function Canvas({
                 </Button>
               )}
               <Button variant="ghost" size="sm" asChild className="justify-start text-muted-foreground">
-                <a href={"#/environments/" + project.id}>
-                  <ServerIcon /> Environnements
+                <a href={"#/services/" + project.id}>
+                  <ServerIcon /> Services
                 </a>
               </Button>
               <Input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Rechercher une carte" aria-label="Rechercher une carte" className="h-8"/>
@@ -641,7 +641,7 @@ function Canvas({
               <div className="p-2">
                 {palette?.sources.length===0 && <div className="mb-3 rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
                   Aucun service associé
-                  <a className="mt-2 block font-medium text-foreground underline" href={"#/environments/"+project.id}>Associer un service</a>
+                  <a className="mt-2 block font-medium text-foreground underline" href={"#/services/"+project.id}>Associer un service</a>
                 </div>}
                 {!palette && <p className="p-2 text-xs text-muted-foreground">Palette indisponible · actualisation automatique</p>}
                 {palette?.sources.map(source=><div className="mb-3" key={source.id}>

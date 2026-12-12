@@ -40,7 +40,7 @@ fn cfg<'a>(card: &'a CardInstance, key: &str, default: &'a str) -> &'a str {
 
 pub async fn run(db: &PgPool, project: Uuid, card: &CardInstance, input: Value) -> anyhow::Result<CardOutcome> {
     Ok(match card.kind.as_str() {
-        "source_event"|"source_resource"|"source_action"=>{
+        "source_event"|"source_resource"|"source_action"|"source_write"=>{
             let value=crate::environments::palette::execute(db,project,card,input).await?;
             CardOutcome::ok("Données traitées","out",value)
         }

@@ -32,11 +32,11 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 
-export type Section = "projects" | "environments" | "teams" | "connectors" | "admin";
+export type Section = "projects" | "services" | "teams" | "connectors" | "admin";
 
 const NAV: { id: Section; label: string; href: string; icon: typeof FolderKanbanIcon }[] = [
   { id: "projects", label: "Mes projets", href: "#/", icon: FolderKanbanIcon },
-  { id: "environments", label: "Environnements", href: "#/environments", icon: ServerIcon },
+  { id: "services", label: "Services", href: "#/services", icon: ServerIcon },
   { id: "connectors", label: "Connecteurs", href: "#/connectors", icon: PlugIcon },
   { id: "teams", label: "Équipes", href: "#/teams", icon: UsersIcon },
 ];

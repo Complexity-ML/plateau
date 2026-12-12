@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftIcon, PlusIcon, ServerIcon, UploadIcon, FileSpreadsheetIcon, BracesIcon } from "lucide-react";
+import { ArrowLeftIcon, PlusIcon, UploadIcon, FileSpreadsheetIcon, BracesIcon, PlugIcon, RefreshCwIcon, KeyRoundIcon } from "lucide-react";
+import { toast } from "sonner";
 import { api, type Project, type User } from "./api";
 import { AppShell } from "@/components/app-shell";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -17,11 +18,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 type Source = {
-  id:string; name:string; kind:string; owned:boolean; managed:boolean; total:number;
+  id:string; name:string; kind:string; owned:boolean; managed:boolean; total:number; url:string|null; hasKey:boolean;
   syncedAt:string|null; revision:number; error:string|null; projects:string[];
 };
-type Item = { id:string; name:string; kind:string; description?:string; state?:string; fields?:string[]; related?:string[] };
-const names = new Map(Object.entries({resource:"Ressource",action:"Action",event:"Événement",prompt:"Consigne",openapi:"OpenAPI",mcp:"MCP",manifest:"Manifeste",push:"Connecteur local"}));
+type Item = { id:string; name:string; kind:string; description?:string; state?:string; fields?:string[]; related?:string[]; access?:string };
+const names = new Map(Object.entries({resource:"Données",action:"Opération",event:"Événement",prompt:"Consigne",openapi:"API",mcp:"Serveur MCP",manifest:"Description",push:"Connecteur local"}));
 const label = (key:string)=>names.get(key) ?? key;
 function localFields(fileName:string,text:string){
   let fields:string[];
@@ -84,13 +85,13 @@ function ImportForm({source,close,saved,local}:{local:boolean;source?:Source;clo
   return <Card>
     <form onSubmit={e=>{e.preventDefault();void save();}}>
       <CardHeader>
-        <CardTitle>{source?"Remplacer la description":local?"Décrire un fichier local":"Découvrir une API"}</CardTitle>
-        <CardDescription>{local?"Seuls les noms des champs seront importés. Les lignes restent sur votre appareil.":"Import ponctuel OpenAPI 3 ou manifeste JSON. Les projets associés verront les capacités. N’incluez aucun secret."}</CardDescription>
+        <CardTitle>{source?"Remplacer la description":local?"Décrire un fichier local":"Importer une description"}</CardTitle>
+        <CardDescription>{local?"Seuls les noms des champs seront importés. Les lignes restent sur votre appareil.":"Document OpenAPI 3 ou manifeste JSON, sans connexion : ses opérations servent de modèle sur le canevas. Pour appeler le service, utilisez « Connecter un service »."}</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>
           <Field>
-            <FieldLabel htmlFor="env-name">Nom de l’environnement</FieldLabel>
+            <FieldLabel htmlFor="env-name">Nom</FieldLabel>
             <Input id="env-name" value={name} onChange={e=>setName(e.target.value)} maxLength={100} required placeholder="Ex. Gestion des stocks" />
           </Field>
           <Field>
@@ -126,10 +127,70 @@ function ImportForm({source,close,saved,local}:{local:boolean;source?:Source;clo
   </Card>;
 }
 
+function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
+  const [kind,setKind]=useState("openapi");
+  const [name,setName]=useState("");
+  const [url,setUrl]=useState("");
+  const [token,setToken]=useState("");
+  const [error,setError]=useState("");
+  const [busy,setBusy]=useState(false);
+  async function save(){
+    setBusy(true);setError("");
+    try{
+      const data=await request<{id:string;total:number}>("services","POST",{name,kind,url,token});
+      toast.success(`« ${name} » connecté · ${data.total} opération${data.total>1?"s":""} trouvée${data.total>1?"s":""}`);
+      saved(data.id);
+    }catch(e){setError(e instanceof Error?e.message:String(e));}
+    finally{setBusy(false);}
+  }
+  return <Card>
+    <form onSubmit={e=>{e.preventDefault();void save();}}>
+      <CardHeader>
+        <CardTitle>Connecter un service</CardTitle>
+        <CardDescription>Plateau lit la liste des opérations du service. Ensuite, chaque opération devient un bloc utilisable sur vos canevas : les lectures s’exécutent directement, les écritures attendent une validation (ou passent par l’automatisation bornée).</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <FieldGroup>
+          <Field>
+            <FieldLabel>Type</FieldLabel>
+            <Select value={kind} onValueChange={setKind}>
+              <SelectTrigger className="w-full" aria-label="Type de service"><SelectValue/></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="openapi">API web (document OpenAPI 3 en JSON)</SelectItem>
+                <SelectItem value="mcp">Serveur MCP (HTTP)</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="svc-name">Nom</FieldLabel>
+            <Input id="svc-name" value={name} onChange={e=>setName(e.target.value)} maxLength={120} required placeholder="Ex. Boutique, CRM, Stocks" />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="svc-url">{kind==="mcp"?"Adresse du serveur MCP":"Adresse du document OpenAPI"}</FieldLabel>
+            <Input id="svc-url" type="url" value={url} onChange={e=>setUrl(e.target.value)} required placeholder={kind==="mcp"?"https://exemple.com/mcp":"https://api.exemple.com/openapi.json"} />
+            <FieldDescription>{kind==="mcp"?"Serveur MCP en HTTP (Streamable HTTP).":"Les appels partiront de l’adresse indiquée dans « servers » du document, sinon de son domaine."}</FieldDescription>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="svc-token">Clé d’accès (facultative)</FieldLabel>
+            <Input id="svc-token" type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} placeholder="Jeton envoyé en « Authorization: Bearer »" />
+            <FieldDescription>Chiffrée sur le serveur, jamais réaffichée.</FieldDescription>
+          </Field>
+          {error && <FieldError>{error}</FieldError>}
+        </FieldGroup>
+      </CardContent>
+      <CardFooter className="mt-6 justify-end gap-2">
+        <Button type="button" variant="outline" onClick={close}>Annuler</Button>
+        <Button disabled={busy||!name.trim()||!url.trim()}><PlugIcon/>{busy?"Connexion…":"Connecter"}</Button>
+      </CardFooter>
+    </form>
+  </Card>;
+}
+
 const ALL="__all__";
 
-export function Environments({user,projectId,onLogout}:{user:User;projectId?:string;onLogout:()=>void}) {
+export function Services({user,projectId,onLogout}:{user:User;projectId?:string;onLogout:()=>void}) {
   const [local,setLocal]=useState(false);
+  const [connecting,setConnecting]=useState(false);
   const [sources,setSources]=useState<Source[]>();
   const [projects,setProjects]=useState<Project[]>([]);
   const [selected,setSelected]=useState("");
@@ -163,83 +224,93 @@ export function Environments({user,projectId,onLogout}:{user:User;projectId?:str
     if(!current)return;
     try{await request("projects/"+id+"/environments/"+current.id,checked?"PUT":"DELETE");reload();}catch(e){setError(String(e));}
   }
+  async function resync(){
+    if(!current)return;
+    try{await request("services/"+current.id+"/refresh","POST");toast.success("Opérations mises à jour");reload();}
+    catch(e){toast.error(e instanceof Error?e.message:String(e));}
+  }
   async function remove(){
-    if(!current||!confirm("Retirer « "+current.name+" » du registre et de tous ses projets ?"))return;
+    if(!current||!confirm("Supprimer « "+current.name+" » et le retirer de tous ses projets ?"))return;
     try{await request("environments/"+current.id,"DELETE");setSelected("");reload();}catch(e){setError(String(e));}
   }
   const visible=items.filter(i=>(!type||i.kind===type)&&JSON.stringify(i).toLowerCase().includes(query.trim().toLowerCase()));
   const byId=new Map(items.map(item=>[item.id,item]));
-  return <AppShell user={user} section="environments" title="Environnements" onLogout={onLogout} actions={<>
+  const openConnect=()=>{setEdit(undefined);setConnecting(true);};
+  const openImport=(file:boolean)=>{setConnecting(false);setLocal(file);setEdit(null);};
+  return <AppShell user={user} section="services" title="Services" onLogout={onLogout} actions={<>
     {projectId && <Button variant="ghost" asChild><a href={"#/p/"+projectId}><ArrowLeftIcon/>{project?.name??"Retour au projet"}</a></Button>}
-    {!!sources?.length && <><Button variant="outline" onClick={()=>{setLocal(true);setEdit(null)}}>Fichier local</Button><Button onClick={()=>{setLocal(false);setEdit(null)}}><PlusIcon/> API</Button></>}
+    {!!sources?.length && <Button onClick={openConnect}><PlusIcon/> Connecter un service</Button>}
   </>}>
-    <p className="max-w-2xl text-sm text-muted-foreground">Retrouvez les services que vos projets peuvent consulter. Un import décrit un service sans le connecter. Pour autoriser un assistant à accéder à Plateau, ouvrez <a className="underline" href="#/connectors">Connecteurs</a>.</p>
+    <p className="max-w-2xl text-sm text-muted-foreground">Les services sont les applications en ligne que vos canevas appellent : votre boutique, votre CRM, Stripe, votre propre serveur… (par leur API web ou un serveur MCP). Ajoutez-en un, cochez les projets qui l’utilisent, puis glissez ses opérations sur le canevas. Pour qu’un assistant (Claude, ChatGPT) pilote Plateau, voyez <a className="underline" href="#/connectors">Connecteurs</a>.</p>
     {error && <Alert variant="destructive"><AlertDescription className="flex items-center gap-3">{error}<Button size="sm" variant="outline" onClick={reload}>Réessayer</Button></AlertDescription></Alert>}
     <div className={cn("grid items-start gap-6",!!sources?.length && "lg:grid-cols-[260px_minmax(0,1fr)]")}>
       {!!sources?.length && <Card className="gap-2 py-3">
-        <CardHeader className="px-3"><CardDescription>Sources · {sources?.length??"…"}</CardDescription></CardHeader>
+        <CardHeader className="px-3"><CardDescription>Services · {sources?.length??"…"}</CardDescription></CardHeader>
         <CardContent className="grid gap-1 px-2">
           {!sources && <Skeleton className="h-16"/>}
           {sources?.map(s=>{
-            const on=s.id===current?.id && edit===undefined;
-            return <button key={s.id} aria-pressed={on} onClick={()=>{setSelected(s.id);setEdit(undefined);}}
+            const on=s.id===current?.id && edit===undefined && !connecting;
+            return <button key={s.id} aria-pressed={on} onClick={()=>{setSelected(s.id);setEdit(undefined);setConnecting(false);}}
               className={cn("grid gap-0.5 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-accent",on&&"bg-accent")}>
               <span className="font-medium">{s.name}</span>
-              <span className="text-xs text-muted-foreground">{label(s.kind)} · {s.total} {s.error?"· Indisponible":s.managed?"· Synchronisé":"· Import"}</span>
+              <span className="text-xs text-muted-foreground">{label(s.kind)} · {s.total} opération{s.total>1?"s":""} {s.error?"· Indisponible":s.url||s.managed?"· Connecté":"· Description seule"}</span>
             </button>;
           })}
-          <Collapsible className="mt-2 border-t px-2 pt-3 text-sm">
-            <CollapsibleTrigger className="font-medium">Sources synchronisées</CollapsibleTrigger>
-            <CollapsibleContent className="grid gap-2 pt-2 text-muted-foreground">
-              <p>Pour une synchronisation automatique, configurez le serveur avec <code>PLATEAU_SOURCES_JSON</code>. Les adresses et jetons restent côté serveur.</p>
-              <p>Les sources OpenAPI, MCP et les manifestes distants sont interrogés toutes les cinq minutes.</p>
-              <p>Pour un fichier CSV, JSON ou SQLite, le connecteur <code>connectors/local.py</code> génère un manifeste importable.</p>
-            </CollapsibleContent>
-          </Collapsible>
+          <div className="mt-2 grid gap-1 border-t px-1 pt-3">
+            <Button variant="ghost" size="sm" className="justify-start text-muted-foreground" onClick={()=>openImport(false)}><BracesIcon/> Importer une description</Button>
+            <Button variant="ghost" size="sm" className="justify-start text-muted-foreground" onClick={()=>openImport(true)}><FileSpreadsheetIcon/> Champs d’un fichier local</Button>
+          </div>
         </CardContent>
       </Card>}
       <div className="min-w-0">
-        {edit!==undefined ? <ImportForm local={local&&!edit} key={edit?.id??(local?"file":"api")} source={edit??undefined} close={()=>setEdit(undefined)} saved={id=>{setSelected(id);setEdit(undefined);reload();}}/> :
+        {connecting ? <ConnectForm close={()=>setConnecting(false)} saved={id=>{setSelected(id);setConnecting(false);reload();}}/> :
+        edit!==undefined ? <ImportForm local={local&&!edit} key={edit?.id??(local?"file":"api")} source={edit??undefined} close={()=>setEdit(undefined)} saved={id=>{setSelected(id);setEdit(undefined);reload();}}/> :
         !sources ? <Skeleton className="h-64"/> : !current ? <div className="grid gap-4 lg:grid-cols-3">
-          <Card><CardHeader><BracesIcon/><CardTitle>API existante</CardTitle><CardDescription>Lisez un document OpenAPI par URL ou fichier pour retrouver ses événements, opérations et schémas.</CardDescription></CardHeader>
-          <CardFooter className="mt-auto"><Button onClick={()=>{setLocal(false);setEdit(null)}}>Découvrir une API</Button></CardFooter></Card>
-          <Card><CardHeader><FileSpreadsheetIcon/><CardTitle>Données locales</CardTitle><CardDescription>Utilisez les champs d’un fichier CSV ou JSON pour transformer les données reçues dans le plateau.</CardDescription></CardHeader>
-          <CardFooter className="mt-auto"><Button variant="outline" onClick={()=>{setLocal(true);setEdit(null)}}>Choisir un fichier</Button></CardFooter></Card>
-          <Card><CardHeader><ServerIcon/><CardTitle>Services synchronisés</CardTitle><CardDescription>Les serveurs MCP et API configurés sur le serveur apparaissent ici. Seules les lectures explicitement autorisées peuvent être exécutées.</CardDescription></CardHeader>
-          <CardFooter className="mt-auto"><Badge variant="outline">Aucune source synchronisée accessible</Badge></CardFooter></Card>
+          <Card className="lg:col-span-1"><CardHeader><PlugIcon/><CardTitle>Connecter un service</CardTitle><CardDescription>Une API web (OpenAPI) ou un serveur MCP, avec sa clé si besoin. Ses opérations deviennent des blocs du canevas.</CardDescription></CardHeader>
+          <CardFooter className="mt-auto"><Button onClick={openConnect}><PlusIcon/> Connecter</Button></CardFooter></Card>
+          <Card><CardHeader><BracesIcon/><CardTitle>Importer une description</CardTitle><CardDescription>Un document OpenAPI ou un manifeste JSON, sans connexion, pour préparer un flux avant d’avoir l’accès.</CardDescription></CardHeader>
+          <CardFooter className="mt-auto"><Button variant="outline" onClick={()=>openImport(false)}>Importer</Button></CardFooter></Card>
+          <Card><CardHeader><FileSpreadsheetIcon/><CardTitle>Champs d’un fichier</CardTitle><CardDescription>Les colonnes d’un CSV ou les clés d’un JSON, pour transformer les données reçues. Le contenu reste sur votre appareil.</CardDescription></CardHeader>
+          <CardFooter className="mt-auto"><Button variant="outline" onClick={()=>openImport(true)}>Choisir un fichier</Button></CardFooter></Card>
         </div> : <Card>
           <CardHeader>
             <CardTitle>{current.name}</CardTitle>
-            <CardDescription>{current.managed?"Dernière synchronisation":"Import local"} · {current.syncedAt ? new Date(current.syncedAt).toLocaleString("fr-FR"):"En attente"}</CardDescription>
+            <CardDescription className="grid gap-1">
+              <span>{current.url||current.managed?"Connecté":"Description seule (pas d’appel possible)"} · mis à jour {current.syncedAt ? new Date(current.syncedAt).toLocaleString("fr-FR"):"jamais"}</span>
+              {current.url && <span className="flex flex-wrap items-center gap-2 break-all"><code className="text-xs">{current.url}</code>{current.hasKey && <Badge variant="outline"><KeyRoundIcon/> Clé enregistrée</Badge>}</span>}
+            </CardDescription>
             <CardAction><Badge variant="secondary">{label(current.kind)} · v{current.revision}</Badge></CardAction>
           </CardHeader>
           <CardContent className="grid gap-4">
             {current.error && <Alert><AlertDescription>{current.error} Les données affichées peuvent être anciennes.</AlertDescription></Alert>}
             <Collapsible defaultOpen={!!projectId||!current.projects.length} className="rounded-lg border p-3">
-              <CollapsibleTrigger className="text-sm font-medium">Utiliser sur un plateau · {current.projects.length}</CollapsibleTrigger>
+              <CollapsibleTrigger className="text-sm font-medium">Projets qui utilisent ce service · {current.projects.length}</CollapsibleTrigger>
               <CollapsibleContent className="grid gap-2 pt-3">
-                {!projects.length && <p className="text-sm text-muted-foreground">Vous pourrez associer cet environnement après la création d’un projet.</p>}
+                {!projects.length && <p className="text-sm text-muted-foreground">Créez d’abord un projet pour y utiliser ce service.</p>}
                 {projects.map(p=><Label key={p.id} className="font-normal">
                   <Checkbox disabled={p.role==="reader" || (!current.owned && !current.projects.includes(p.id))} checked={current.projects.includes(p.id)} onCheckedChange={v=>toggle(p.id,v===true)}/>{p.name}
                 </Label>)}
               </CollapsibleContent>
             </Collapsible>
             <div className="flex flex-wrap gap-2">
-              <Input type="search" className="min-w-48 flex-1" value={query} aria-label="Rechercher une capacité" placeholder="Rechercher une capacité ou un champ" onChange={e=>setQuery(e.target.value)}/>
+              <Input type="search" className="min-w-48 flex-1" value={query} aria-label="Rechercher une opération" placeholder="Rechercher une opération ou un champ" onChange={e=>setQuery(e.target.value)}/>
               <Select value={type||ALL} onValueChange={v=>setType(v===ALL?"":v)}>
-                <SelectTrigger className="w-44" aria-label="Type de capacité"><SelectValue/></SelectTrigger>
+                <SelectTrigger className="w-44" aria-label="Type"><SelectValue/></SelectTrigger>
                 <SelectContent>
                   <SelectItem value={ALL}>Tous les types</SelectItem>
                   {[...new Set(items.map(i=>i.kind))].map(k=><SelectItem key={k} value={k}>{label(k)}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
-            <p className="text-xs text-muted-foreground">{visible.length} capacité{visible.length===1?"":"s"} · consultation seule</p>
+            <p className="text-xs text-muted-foreground">{visible.length} élément{visible.length===1?"":"s"}</p>
             <div className="divide-y rounded-lg border">
               {visible.slice(0,limit).map(i=><Collapsible key={i.id} className="px-3 py-2 text-sm">
                 <CollapsibleTrigger className="flex w-full items-center gap-3 text-left">
                   <Badge variant="outline" className="w-24 justify-center">{label(i.kind)}</Badge>
                   <span className="font-medium">{i.name}</span>
+                  {i.kind==="action" && (i.access==="read"
+                    ? <Badge variant="secondary" className="ml-auto">Lecture</Badge>
+                    : <Badge variant="outline" className="ml-auto border-amber-300 text-amber-700 dark:border-amber-800 dark:text-amber-300">Écriture · validation</Badge>)}
                   {i.state && <span className="text-blue-600 dark:text-blue-400">{i.state}</span>}
                 </CollapsibleTrigger>
                 <CollapsibleContent className="grid gap-1 pt-2 pl-27 text-muted-foreground">
@@ -253,8 +324,9 @@ export function Environments({user,projectId,onLogout}:{user:User;projectId?:str
             {visible.length>limit && <Button variant="outline" onClick={()=>setLimit(n=>n+50)}>Afficher la suite</Button>}
           </CardContent>
           {current.owned && !current.managed && <CardFooter className="gap-2">
-            <Button variant="outline" onClick={()=>setEdit(current)}>Mettre à jour</Button>
-            <Button variant="ghost" className="text-destructive" onClick={remove}>Retirer du registre</Button>
+            {current.url ? <Button variant="outline" onClick={resync}><RefreshCwIcon/> Relire les opérations</Button>
+              : <Button variant="outline" onClick={()=>setEdit(current)}>Mettre à jour</Button>}
+            <Button variant="ghost" className="text-destructive" onClick={remove}>Supprimer</Button>
           </CardFooter>}
         </Card>}
       </div>

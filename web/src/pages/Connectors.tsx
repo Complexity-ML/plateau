@@ -103,7 +103,7 @@ export function ConnectorsPage({user,onLogout}:{user:User;onLogout:()=>void}) {
         <CardContent className="space-y-4">
           <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
             <div>
-              <label className="text-sm font-medium" htmlFor={g.id}>Créer et modifier des plateaux</label>
+              <label className="text-sm font-medium" htmlFor={g.id}>Créer et modifier des projets</label>
               <p className="mt-1 text-sm text-muted-foreground">Autorise la création de projets et l’édition des zones, cartes et fils dans les espaces où vous pouvez écrire.</p>
             </div>
             <Switch id={g.id} disabled={busy} checked={g.canEdit} onCheckedChange={on=>on?setPending({grant:g,revoke:false}):void change(g,false)}/>

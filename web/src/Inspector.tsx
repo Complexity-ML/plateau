@@ -522,7 +522,7 @@ export function ZoneInspector({
           <PlayIcon /> {c.label}
         </Button>
       ))}
-      <Heading>Écoute du plateau</Heading>
+      <Heading>Écoute d’un autre déclencheur du projet</Heading>
       <UiField className="gap-1.5">
         <FieldLabel>Source de l’événement</FieldLabel>
         <Choice

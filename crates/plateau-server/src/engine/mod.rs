@@ -7,13 +7,14 @@ pub mod activities;
 pub mod cards;
 pub mod live;
 pub mod workflow;
+mod zones;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use plateau_core::{BoundsPolicy, Canvas, Plan};
+use plateau_core::{BoundsPolicy, Plan};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use temporalio_client::envconfig::LoadClientConfigProfileOptions;
@@ -150,12 +151,10 @@ pub fn uses_beta(plan: &Plan) -> bool {
     plan.steps.iter().any(|c| plateau_core::catalog::find(&c.kind).is_some_and(|k| k.beta))
 }
 
-pub fn build(canvas: &Canvas, trigger: &str) -> Result<Plan, plateau_core::PlanError> {
-    plateau_core::build_plan(canvas, trigger, |kind| plateau_core::catalog::find(kind).is_some_and(|k| !k.inputs.is_empty()))
-}
+pub use zones::build;
 
-pub fn run_entry(trigger: &str, zone: Option<&str>, workflow_id: &str, payload: &Value) -> Value {
-    json!({ "status": "running", "startedAt": live::now_ms(), "trigger": trigger, "zoneId": zone, "workflowId": workflow_id, "payload": payload })
+pub fn run_entry(trigger: &str, zone: Option<&str>, zones: &[String], workflow_id: &str, payload: &Value) -> Value {
+    json!({ "status": "running", "startedAt": live::now_ms(), "trigger": trigger, "zoneId": zone, "zoneIds": zones, "workflowId": workflow_id, "payload": payload })
 }
 
 pub fn new_run_id() -> String {

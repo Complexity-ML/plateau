@@ -1,3 +1,4 @@
+import type { ZoneActivity } from "./zones";
 import { useEffect, useState } from "react";
 import { api, euro, type Catalog, type SandboxSummary } from "./api";
 import type { BoundsLive, CanvasDoc, CardLive, RunEntry } from "./collab";
@@ -260,14 +261,68 @@ export function CardInspector({
   );
 }
 
-export function ZoneInspector({ cd, zone, cost, count }: { cd: CanvasDoc; zone: Zone; cost?: number; count: number }) {
+export function ZoneInspector({ cd, zone, cost, activity, catalog, onRun, onStop }: {
+  cd: CanvasDoc;
+  zone: Zone;
+  cost?: number;
+  activity: ZoneActivity;
+  catalog: Catalog;
+  onRun: (id:string)=>void;
+  onStop: (zoneId:string)=>void;
+}) {
+  const {members, state, last, running} = activity;
+  const count = members.length;
+  const patch = (change:Partial<Zone>)=>cd.patchZone(zone.id,change);
+  const kind = (c:CardInstance)=>catalog.cards.find(k=>k.id===c.kind);
+  const triggers = [...cd.cards.values()].filter(c=>kind(c)?.family==="trigger");
+  const starts = triggers.filter(c=>c.zoneId===zone.id);
+  const wired = new Set([...cd.wires.values()].map(w=>w.target));
+  const entries = members.filter(c=>!wired.has(c.id) && kind(c)?.inputs.some(p=>p.port_type==="event"));
+  const over = !!zone.monthlyAlert && (cost ?? 0)>=zone.monthlyAlert;
   return (
-    <aside className="inspector">
-      <h3>Zone</h3>
-      <input className="insp-title" value={zone.label} onChange={(e) => cd.patchZone(zone.id, { label: e.target.value })} />
+    <aside className="inspector zone-settings">
+      <h3>Zone · {zone.paused ? "En pause" : state}</h3>
+      <input className="insp-title" aria-label="Nom de la zone" value={zone.label} onChange={(e) => patch({ label: e.target.value })} />
       <p className="muted small">
         {count} carte{count > 1 ? "s" : ""} · {cost === undefined ? "…" : `≈ ${euro(cost)}/mois`}
       </p>
+      <button onClick={()=>patch({paused:!zone.paused})}>{zone.paused ? "Réactiver la zone" : "Mettre en pause"}</button>
+      <p className="small muted">La pause exclut cette zone des prochains flux. Les exécutions déjà lancées continuent.</p>
+      {running>0 && <button className="stop" onClick={()=>onStop(zone.id)}>Arrêter les flux entiers concernés ({running})</button>}
+      {last && <p className="sample">{new Date(last.at).toLocaleTimeString("fr-FR")} · {last.message}</p>}
+      {starts.length>0 && <h3>Déclencher un flux</h3>}
+      {starts.map(c=><button key={c.id} className="primary" disabled={zone.paused} onClick={()=>onRun(c.id)}>▶ {c.label}</button>)}
+      <h3>Écoute du plateau</h3>
+      <label className="field">Source de l’événement
+        <select value={zone.listenTo??""} onChange={e=>patch({listenTo:e.target.value,entryCard:""})}>
+          <option value="">Fils manuels uniquement</option>
+          {triggers.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}
+        </select>
+      </label>
+      {zone.listenTo && <>
+        <label className="field">Carte de réception
+          <select value={zone.entryCard??""} onChange={e=>patch({entryCard:e.target.value})}>
+            <option value="">Choisir une entrée libre…</option>
+            {entries.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}
+          </select>
+        </label>
+        {!entries.length && <p className="small muted">Placez dans cette zone une carte avec une entrée Événement libre, par exemple un agent ou une sélection de champs.</p>}
+        <label className="field">Filtre sur la demande initiale
+          <input value={zone.eventRule??""} placeholder="input.total >= 50" onChange={e=>patch({eventRule:e.target.value})}/>
+        </label>
+        <p className="small muted">Sans filtre, chaque événement de la source active cette entrée. Le lien en pointillé représente l’abonnement.</p>
+      </>}
+      <h3>Agents de la zone</h3>
+      <label className="field">Mission commune
+        <textarea rows={3} value={zone.mission??""} placeholder="Ex. Répondre en français et citer la commande." onChange={e=>patch({mission:e.target.value})}/>
+      </label>
+      <p className="small muted">Cette mission complète les consignes des agents en mode modèle.</p>
+      <h3>Suivi des coûts</h3>
+      <label className="field">Alerte mensuelle estimée (€)
+        <input type="number" step="any" min="0" placeholder="Sans alerte" value={zone.monthlyAlert??""}
+          onChange={e=>patch({monthlyAlert:e.target.value ? Math.max(0,Number(e.target.value)) : undefined})}/>
+      </label>
+      {over && <p className="banner warn">Seuil estimatif atteint. L’alerte ne bloque pas les flux.</p>}
       <h3>Couleur</h3>
       <div className="swatches">
         {ZONE_COLORS.map((c) => (

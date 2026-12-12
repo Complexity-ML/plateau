@@ -24,6 +24,7 @@ import { CardNodeView, ZoneNodeView, type CardNode, type ZoneNode } from "./node
 import type { CardInstance } from "./types/generated/CardInstance";
 import type { CostEstimate } from "./types/generated/CostEstimate";
 import type { WireCheck } from "./types/generated/WireCheck";
+import { groupColumns, subscriptions, zoneActivity } from "./zones";
 import type { Zone } from "./types/generated/Zone";
 
 /** En dessous de ce zoom, le canevas passe au niveau « Zones ». */
@@ -124,7 +125,8 @@ function Canvas({
     () => Object.entries(runsLive).filter(([, r]) => r && (r as RunEntry).status === "running") as [string, RunEntry][],
     [runsLive],
   );
-  const runningZones = useMemo(() => new Set(activeRuns.map(([, r]) => r.zoneId).filter(Boolean) as string[]), [activeRuns]);
+  const activity = useMemo(() => new Map(zones.map(z => [z.id, zoneActivity(z, cards, live, runsLive)])), [zones, cards, live, runsLive]);
+  const links = useMemo(() => [...wires, ...subscriptions(zones, cards, wires)], [zones, cards, wires]);
 
   const fail = useCallback((e: unknown) => setToast({ text: e instanceof Error ? e.message : String(e) }), []);
 
@@ -139,10 +141,6 @@ function Canvas({
         setToast({ text: "Les données d'essai du déclencheur ne sont pas du JSON valide." });
         return;
       }
-      // On efface les traces de l'exécution précédente (les bornes gardent leur état).
-      cd.transact(() => {
-        for (const k of Array.from(cd.live.keys())) if (k.startsWith("card:") || k.startsWith("wire:")) cd.live.delete(k);
-      });
       try {
         await api.startRun(project.id, triggerId, payload);
         setToast(null);
@@ -187,12 +185,6 @@ function Canvas({
     return () => clearTimeout(t);
   }, [cards, runs, project.id]);
 
-  const zoneCount = useMemo(() => {
-    const m: Record<string, number> = {};
-    for (const c of cards) if (c.zoneId) m[c.zoneId] = (m[c.zoneId] ?? 0) + 1;
-    return m;
-  }, [cards]);
-
   const onZoneResize = useCallback(
     (id: string, r: { x: number; y: number; width: number; height: number }) =>
       cd.patchZone(id, { x: r.x, y: r.y, width: r.width, height: r.height }),
@@ -220,8 +212,7 @@ function Canvas({
           zone: z,
           summary: level === "zones",
           cost: cost?.perZone[z.id],
-          count: zoneCount[z.id] ?? 0,
-          running: runningZones.has(z.id),
+          activity: activity.get(z.id)!,
           onStop: stop,
           onResize: onZoneResize,
         },
@@ -249,7 +240,7 @@ function Canvas({
       });
       return [...zoneNodes, ...cardNodes].map(keep);
     });
-  }, [cards, zones, level, cost, zoneCount, kindOf, catalog, onZoneResize, live, decide, runningZones, stop]);
+  }, [cards, zones, level, cost, activity, kindOf, catalog, onZoneResize, live, decide, stop]);
 
   // ---- Fils : au niveau Zones, les fils entre zones se fondent en un faisceau.
   const [selectedEdges, setSelectedEdges] = useState<Set<string>>(new Set());
@@ -259,7 +250,9 @@ function Canvas({
       return l && now - l.at < PACKET_MS ? l : undefined;
     };
     if (level === "cards") {
-      return wires.map((w) => ({
+      return links.map((w) => ({
+        selectable: !w.id.startsWith("listen:"),
+        deletable: !w.id.startsWith("listen:"),
         id: w.id,
         type: "typed" as const,
         source: w.source,
@@ -267,12 +260,12 @@ function Canvas({
         target: w.target,
         targetHandle: w.targetPort,
         selected: selectedEdges.has(w.id),
-        data: { color: colorOf(portType(w.source, w.sourcePort, "out")), live: !!packet(w.id), items: packet(w.id)?.items },
+        data: { subscription: w.id.startsWith("listen:"), color: colorOf(portType(w.source, w.sourcePort, "out")), live: !!packet(w.id), items: packet(w.id)?.items },
       }));
     }
     const zoneOf = new Map(cards.map((c) => [c.id, c.zoneId]));
     const bundles = new Map<string, TypedEdge>();
-    for (const w of wires) {
+    for (const w of links) {
       const zs = zoneOf.get(w.source);
       const zt = zoneOf.get(w.target);
       const s = zs ?? w.source;
@@ -293,11 +286,11 @@ function Canvas({
         target: t,
         targetHandle: zt ? "in" : w.targetPort,
         selectable: false,
-        data: { color: colorOf(portType(w.source, w.sourcePort, "out")), live: !!packet(w.id), bundle: 1 },
+        data: { subscription: w.id.startsWith("listen:"), color: colorOf(portType(w.source, w.sourcePort, "out")), live: !!packet(w.id), bundle: 1 },
       });
     }
     return [...bundles.values()];
-  }, [level, wires, cards, selectedEdges, live, now, colorOf, portType]);
+  }, [level, links, cards, selectedEdges, live, now, colorOf, portType]);
 
   // ---- Changements venant de React Flow -> document Yjs.
   const onNodesChange = useCallback(
@@ -353,7 +346,10 @@ function Canvas({
       const cy = node.position.y + h / 2;
       const zone = Array.from(cd.zones.values()).find((z) => cx >= z.x && cx <= z.x + z.width && cy >= z.y && cy <= z.y + z.height);
       const card = cd.cards.get(node.id);
-      if (card && card.zoneId !== zone?.id) cd.patchCard(node.id, { zoneId: zone?.id });
+      if (card && card.zoneId !== zone?.id) {
+        if (card.zoneId && cd.zones.get(card.zoneId)?.entryCard === card.id) cd.patchZone(card.zoneId,{entryCard:""});
+        cd.patchCard(node.id, { zoneId: zone?.id });
+      }
     },
     [cd],
   );
@@ -361,6 +357,11 @@ function Canvas({
   // ---- Fils typés : le serveur dit si c'est compatible et propose une carte pont.
   const addWire = useCallback(
     (source: string, sourcePort: string, target: string, targetPort: string) => {
+      const owner = cd.cards.get(target)?.zoneId;
+      if (owner && cd.zones.get(owner)?.entryCard === target) {
+        setToast({text:"Cette entrée écoute déjà un événement. Retirez l’abonnement dans la zone."});
+        return;
+      }
       const id = `w_${source}_${sourcePort}_${target}_${targetPort}`;
       cd.wires.set(id, { id, source, sourcePort, target, targetPort });
     },
@@ -441,6 +442,22 @@ function Canvas({
     cd.zones.set(id, z);
   };
 
+  const organize = () => {
+    if (cd.zones.size || !cd.cards.size) return;
+    const groups = groupColumns(Array.from(cd.cards.values()), id=>kindOf(id)?.family);
+    cd.transact(()=>{
+      for(const group of groups) {
+        const id=newId("z");
+        const x=group.cards[0].x-24;
+        const y=Math.min(...group.cards.map(c=>c.y))-78;
+        const bottom=Math.max(...group.cards.map(c=>c.y+(rf.getNode(c.id)?.measured?.height ?? 110)));
+        cd.zones.set(id,{id,label:group.label,color:group.color,x,y,width:group.right+24-x,height:Math.max(260,bottom+36-y)});
+        for(const c of group.cards) cd.patchCard(c.id,{zoneId:id});
+      }
+    });
+    requestAnimationFrame(()=>rf.fitView({padding:0.1,duration:300}));
+  };
+
   const onPointerMove = (e: React.PointerEvent) => {
     cd.setCursor(rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
   };
@@ -497,7 +514,9 @@ function Canvas({
           disabled={engineReady === false}
           onClick={() => {
             const triggers = cards.filter((c) => kindOf(c.kind)?.family === "trigger");
-            const chosen = selectedCard && kindOf(selectedCard.kind)?.family === "trigger" ? selectedCard : triggers.length === 1 ? triggers[0] : undefined;
+            const local = triggers.filter(c=>selectedZone && c.zoneId===selectedZone.id);
+            const chosen = selectedCard && kindOf(selectedCard.kind)?.family === "trigger" ? selectedCard :
+              local.length === 1 ? local[0] : triggers.length === 1 ? triggers[0] : undefined;
             if (chosen) run(chosen.id);
             else setToast({ text: triggers.length ? "Sélectionnez le déclencheur à exécuter." : "Ajoutez un déclencheur pour exécuter le flux." });
           }}
@@ -515,6 +534,9 @@ function Canvas({
           <button className="add-zone" onClick={addZone}>
             + Zone
           </button>
+          {!zones.length && cards.length>0 && <button className="add-zone" onClick={organize} title="Regrouper les cartes en place, sans modifier les fils">
+            Organiser en zones
+          </button>}
           {catalog.families
             .filter((f) => project.betaBounded || !catalog.cards.some((c) => c.family === f.id && c.beta))
             .map((f) => (
@@ -630,7 +652,7 @@ function Canvas({
           />
         )}
         {selectedZone && (
-          <ZoneInspector cd={cd} zone={selectedZone} cost={cost?.perZone[selectedZone.id]} count={zoneCount[selectedZone.id] ?? 0} />
+          <ZoneInspector cd={cd} zone={selectedZone} cost={cost?.perZone[selectedZone.id]} activity={activity.get(selectedZone.id)!} catalog={catalog} onRun={run} onStop={stop} />
         )}
       </div>
     </div>

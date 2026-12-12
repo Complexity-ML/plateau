@@ -4,6 +4,7 @@ import { euro, type Catalog } from "./api";
 import { FAMILY_COLOR, Icon } from "./icons";
 import type { CardInstance } from "./types/generated/CardInstance";
 import type { CardKind } from "./types/generated/CardKind";
+import type { ZoneActivity } from "./zones";
 import type { Zone } from "./types/generated/Zone";
 import type { BoundsLive, CardLive } from "./collab";
 
@@ -20,8 +21,7 @@ export type ZoneNodeData = {
   zone: Zone;
   summary: boolean;
   cost?: number;
-  count: number;
-  running: boolean;
+  activity: ZoneActivity;
   onStop: (zoneId: string) => void;
   onResize: (id: string, r: { x: number; y: number; width: number; height: number }) => void;
 };
@@ -139,9 +139,12 @@ export const CardNodeView = memo(({ data, selected }: NodeProps<CardNode>) => {
 });
 
 export const ZoneNodeView = memo(({ id, data, selected }: NodeProps<ZoneNode>) => {
-  const { zone, summary, cost, count, running, onStop, onResize } = data;
+  const { zone, summary, cost, activity, onStop, onResize } = data;
+  const { running, state, errors, waiting, members } = activity;
+  const count = members.length;
+  const over = !!zone.monthlyAlert && (cost ?? 0) >= zone.monthlyAlert;
   return (
-    <div className={`zone ${summary ? "summary" : ""} ${selected ? "selected" : ""}`} style={{ background: zone.color }}>
+    <div className={`zone ${zone.paused ? "paused" : ""} ${summary ? "summary" : ""} ${selected ? "selected" : ""}`} style={{ background: zone.color }}>
       {!summary && (
         <NodeResizer
           isVisible={!!selected}
@@ -153,12 +156,13 @@ export const ZoneNodeView = memo(({ id, data, selected }: NodeProps<ZoneNode>) =
       )}
       <div className="zone-head">
         <span className="zone-label">{zone.label}</span>
+        {!summary && <span className={`zone-state ${errors || over ? "alert" : waiting ? "waiting" : ""}`}>{over ? "Seuil atteint" : state}</span>}
         <span className="zone-right">
-          {running && (
+          {running > 0 && (
             <button className="stop nodrag" onClick={(e) => {
                 e.stopPropagation();
                 onStop(zone.id);
-              }} title="Arrêter toutes les séquences en cours de cette zone">
+              }} title="Arrêter les flux entiers dont le plan inclut cette zone">
               ■ Arrêter
             </button>
           )}
@@ -168,7 +172,7 @@ export const ZoneNodeView = memo(({ id, data, selected }: NodeProps<ZoneNode>) =
       {summary && (
         <div className="zone-summary">
           <div>{count} carte{count > 1 ? "s" : ""}</div>
-          <div className={running ? "health busy" : "health"}>{running ? "● Exécution en cours" : "● En bonne santé"}</div>
+          <div className={running ? "health busy" : "health"}>{state}{over ? " · Seuil atteint" : ""}</div>
         </div>
       )}
       {/* Toujours rendues pour que React Flow les mesure ; visibles seulement au niveau Zones. */}

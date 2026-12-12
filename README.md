@@ -41,6 +41,16 @@ Dans les réglages proposant **Insérer une donnée**, utilisez par exemple `Com
 
 **Sélection de champs** permet de transformer un événement en message sans IA. Chaque ligne associe un nom à un chemin relatif à l’entrée, par exemple `total = panier.total`. **Condition** accepte `==`, `!=`, `<`, `<=`, `>` et `>=`. On peut comparer deux champs avec `input.total >= input.seuil`.
 
+### Zones dynamiques
+
+Sélectionnez le titre d’une zone pour accéder à ses réglages. Sur un plateau sans zone, **Organiser en zones** regroupe les colonnes existantes en conservant la position des cartes et les fils. Les anciens canevas gardent leur organisation jusqu’à une action explicite.
+
+- **Écoute du plateau** relie un déclencheur du projet à une carte de la zone avec une entrée Événement libre. Le lien en pointillé est calculé à chaque lancement. Plusieurs zones peuvent écouter la même source. Le filtre facultatif porte sur la demande initiale, par exemple `input.panier.total >= 50`. Une règle invalide ou un champ absent empêche le départ du flux. Les fils manuels restent indépendants du filtre.
+- **Mission commune** ajoute une instruction à chaque agent de la zone en mode modèle. Les droits de consultation restent configurés sur chaque agent.
+- **Mettre en pause** exclut la zone des prochains plans. Un déclencheur en pause est bloqué. Un traitement par paliers est refusé si la pause retire une étape de son contrôle.
+- **Arrêter** signale l’arrêt du flux entier pour chaque exécution dont le plan inclut la zone, même si sa branche n’a pas encore été parcourue. Les exécutions déjà lancées avant la migration restent rattachées à leur zone de départ.
+- L’inspecteur présente les dernières traces des cartes et les validations en attente. L’alerte de coût mensuel utilise le volume d’exécutions du plateau et ne limite pas la dépense réelle.
+
 ### Recevoir les données d’un site ou d’une messagerie
 
 1. Définissez un jeton aléatoire dans `PLATEAU_INBOUND_TOKEN` sur le serveur. La réception est désactivée si le jeton est vide.

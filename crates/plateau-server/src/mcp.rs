@@ -148,7 +148,7 @@ impl PlateauMcp {
         out(json!({
             "id": p.id, "name": p.name, "betaBounded": p.beta_bounded,
             "url": format!("{}/#/p/{}", self.state.auth.public_url, p.id),
-            "zones": canvas.zones.iter().map(|z| json!({ "id": z.id, "label": z.label })).collect::<Vec<_>>(),
+            "zones": canvas.zones,
             "cards": cards,
             "wires": canvas.wires.iter().map(|w| json!({ "from": format!("{}.{}", w.source, w.source_port), "to": format!("{}.{}", w.target, w.target_port) })).collect::<Vec<_>>(),
             "triggers": triggers,
@@ -235,12 +235,12 @@ impl PlateauMcp {
             return Err("reason est obligatoire : expliquez à l'humain pourquoi lancer ce flux".into());
         }
         // Vérifie tout de suite que le flux est exécutable (plan, bêta) pour répondre clairement.
-        let (_, canvas, plan) = api::check_run(&self.state, p.id, &a.trigger_card_id).await.map_err(api_err)?;
         let payload = a.payload.unwrap_or_else(|| json!({}));
         if !payload.is_object() {
             return Err("payload doit être un objet JSON".into());
         }
         let id = Uuid::new_v4();
+        let (_, canvas, plan) = api::check_run(&self.state, p.id, &a.trigger_card_id, &payload).await.map_err(api_err)?;
         let by = format!("{} ({})", u.client, u.email);
         tracing::debug!(user = %u.id, "proposition MCP");
         sqlx::query("INSERT INTO proposals (id, project_id, trigger, payload, reason, proposed_by) VALUES ($1, $2, $3, $4, $5, $6)")

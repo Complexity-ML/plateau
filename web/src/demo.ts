@@ -115,9 +115,16 @@ export function seedOrders(cd: CanvasDoc) {
       to:"{{event.client.email}}", subject:"Commande {{event.commande}}", body:"Bonjour {{input.nom}}, nous avons reçu votre commande de {{input.total}} €."
     }},
   ];
+  const zones: Zone[] = [
+    {id:"intake",label:"Boutique",x:-35,y:-95,width:280,height:405,color:"#EAF0FB"},
+    {id:"routing",label:"Traitement",x:270,y:-95,width:885,height:405,color:"#F1ECFB",listenTo:"order",entryCard:"fields"},
+    {id:"outbox",label:"Confirmation",x:1180,y:-95,width:280,height:405,color:"#E7F4EF"},
+  ];
+  for (const card of cards) card.zoneId=card.id==="order" ? "intake" : card.id==="confirm" ? "outbox" : "routing";
   cd.transact(()=>{
+    for(const z of zones) cd.zones.set(z.id,z);
     for(const c of cards) cd.cards.set(c.id,c);
-    for(const [source,sourcePort,target] of [["order","out","fields"],["fields","out","limit"],["limit","yes","review"],["limit","no","confirm"],["review","approved","confirm"]]){
+    for(const [source,sourcePort,target] of [["fields","out","limit"],["limit","yes","review"],["limit","no","confirm"],["review","approved","confirm"]]){
       const id = source+"_"+target;
       cd.wires.set(id,{id,source,sourcePort,target,targetPort:"in"});
     }

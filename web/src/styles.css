@@ -225,3 +225,21 @@ button.stop { background: #B4372E; color: #fff; border-color: #B4372E; }
 .inspector .field > * { min-width: 0; max-width: 100%; }
 .inspector .binding { color: #2457c5; background: #edf3fd; border: 0; font-size: 12px; }
 .inspector .field small { font-weight: 400; line-height: 1.45; }
+
+.zone-head { gap: 8px; align-items: center; }
+.zone-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.zone-right { margin-left: auto; flex-shrink: 0; }
+.zone-state { border-radius: 12px; font-size: 11px; background: #ffffffad; padding: 3px 7px; color: #176450; white-space: nowrap; }
+.zone-state.alert { background: var(--warn-bg); color: var(--warn-fg); }
+.zone-state.waiting { color: #6344b3; }
+.zone.paused { border: 2px dashed #7b7688; }
+.zone.paused .zone-state { color: var(--muted); }
+.zone.summary .zone-right { margin-left: 0; }
+.zone.summary .zone-label { white-space: normal; max-width: 100%; font-size: 32px; overflow-wrap: anywhere; }
+.zone.summary .zone-cost { font-size: 24px; }
+.zone.summary .zone-head { align-items: flex-start; }
+.zone:not(.summary) .zone-head { flex-wrap: wrap; row-gap: 3px; }
+.zone-settings { flex-shrink: 0; }
+.zone-settings > button:not(.swatch) { width: 100%; }
+.zone-settings .field { font-size: 13px; }
+.zone-settings .sample { margin-top: 10px; }

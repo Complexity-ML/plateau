@@ -24,6 +24,7 @@ export type RunEntry = {
   message?: string;
   trigger: string;
   zoneId?: string | null;
+  zoneIds?: string[];
   startedAt?: number;
   endedAt?: number;
   payload?: unknown;
@@ -99,6 +100,9 @@ export class CanvasDoc {
   removeCard(id: string) {
     this.transact(() => {
       this.cards.delete(id);
+      for (const z of this.zones.values()) {
+        if (z.listenTo === id || z.entryCard === id) this.patchZone(z.id, {listenTo:"", entryCard:""});
+      }
       for (const [wid, w] of this.wires) if (w.source === id || w.target === id) this.wires.delete(wid);
     });
   }

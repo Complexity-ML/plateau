@@ -161,11 +161,11 @@ async fn start_run(State(s): State<AppState>, Path(id): Path<Uuid>, Json(body): 
 }
 
 /// Vérifie qu'un flux peut partir de ce déclencheur (plan valide, bêta activée si besoin).
-pub async fn check_run(s: &AppState, id: Uuid, trigger: &str) -> ApiResult<(db::Project, plateau_core::Canvas, plateau_core::plan::Plan)> {
+pub async fn check_run(s: &AppState, id: Uuid, trigger: &str, payload: &serde_json::Value) -> ApiResult<(db::Project, plateau_core::Canvas, plateau_core::plan::Plan)> {
     let project = require_project(s, id).await?;
     let room = s.rooms.get(id).await?;
     let canvas = room.with_doc(snapshot::canvas);
-    let plan = engine::build(&canvas, trigger).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let plan = engine::build(&canvas, trigger, payload).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
     for agent in plan.steps.iter().filter(|c| c.kind == "agent") {
         if let Some(table) = agent.config.get("lookup_card").and_then(|v|v.as_str()).filter(|v| !v.is_empty()) {
             if !canvas.cards.iter().any(|c| c.id == table && c.kind == "postgres") {
@@ -191,18 +191,19 @@ pub(crate) async fn launch(s: &AppState, id: Uuid, trigger: &str, payload: serde
     if !s.engine.ready().await {
         return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "Le moteur d'exécution (Temporal) n'est pas connecté.".into()));
     }
-    let (_, canvas, plan) = check_run(s, id, trigger).await?;
+    let (_, canvas, plan) = check_run(s, id, trigger, &payload).await?;
     if external && !plan.card(trigger).is_some_and(|c| {
         matches!(c.kind.as_str(), "form" | "webhook" | "inbound_email") && c.config.get("receive").and_then(|v| v.as_bool()) == Some(true)
     }) {
         return Err(ApiError(StatusCode::FORBIDDEN, "Réception inactive pour cette carte".into()));
     }
     let zone = canvas.cards.iter().find(|c| c.id == trigger).and_then(|c| c.zone_id.clone());
+    let zones: Vec<_> = plan.steps.iter().filter_map(|c| c.zone_id.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     let run_id = engine::new_run_id();
     let run_uuid: Uuid = run_id.parse()?;
     let workflow_id = format!("plateau-{run_id}");
-    db::insert_run(&s.db, run_uuid, id, &workflow_id, trigger, zone.as_deref()).await?;
-    engine::live::write(&s.rooms, id, vec![("runs", run_id.clone(), engine::run_entry(trigger, zone.as_deref(), &workflow_id, &payload))]).await?;
+    db::insert_run(&s.db, run_uuid, id, &workflow_id, trigger, zone.as_deref(), &zones).await?;
+    engine::live::write(&s.rooms, id, vec![("runs", run_id.clone(), engine::run_entry(trigger, zone.as_deref(), &zones, &workflow_id, &payload))]).await?;
     let roles = engine::roles(&plan);
     let input = engine::workflow::RunInput { project: id, run_id: run_id.clone(), plan, payload, roles };
     if let Err(e) = s.engine.start(input).await {

@@ -84,7 +84,8 @@ try{
   assert.equal(runs.get(next.runId).status,"ok",JSON.stringify(runs.get(next.runId)));
   assert.equal(reads,1);
   assert.equal(live.get("card:ai").sample.result,"ready");
-  seedOrders({cards,wires,transact:fn=>doc.transact(fn)});
+  const zones=doc.getMap("zones");
+  seedOrders({cards,wires,zones,transact:fn=>doc.transact(fn)});
   await wait(async()=> (await (await fetch(base+"/projects/"+id+"/canvas")).json()).cards.length===13);
   const payload=payloadOf(cards.get("order"));
   for (const total of [85,20]) {
@@ -92,11 +93,36 @@ try{
     const run=await (await post("/projects/"+id+"/runs",{trigger:"order",payload})).json();
     if(total>=50){
       await wait(()=>live.get("card:review")?.status==="waiting");
+      assert.deepEqual([...runs.get(run.runId).zoneIds].sort(),["intake","outbox","routing"]);
       assert.ok((await post("/projects/"+id+"/runs/"+run.runId+"/decision",{cardId:"review",approved:true})).ok);
     }
     await wait(()=>runs.get(run.runId)?.status==="ok");
     assert.equal(live.get("card:confirm").runId,run.runId);
   }
+  const configure=async patch=>{
+    zones.set("routing",{...zones.get("routing"),...patch});
+    await wait(async()=>{
+      const snapshot=await (await fetch(base+"/projects/"+id+"/canvas")).json();
+      const zone=snapshot.zones.find(z=>z.id==="routing");
+      return zone && Object.keys(patch).every(k=>zone[k]===patch[k]);
+    });
+  };
+  const submit=async()=> (await (await post("/projects/"+id+"/runs",{trigger:"order",payload})).json()).runId;
+  const previous=live.get("card:confirm").runId;
+  for(const settings of [{eventRule:"input.panier.total >= 50"},{eventRule:"",paused:true}]){
+    await configure(settings);
+    const run=await submit();
+    await wait(()=>runs.get(run)?.status==="ok");
+    assert.equal(live.get("card:confirm").runId,previous);
+  }
+  await configure({paused:false});
+  payload.panier.total=60;
+  const active=await submit();
+  await wait(()=>live.get("card:review")?.runId===active && live.get("card:review")?.status==="waiting");
+  const stopped=await (await post("/projects/"+id+"/stop",{zoneId:"routing"})).json();
+  assert.equal(stopped.stopped,1);
+  await wait(()=>runs.get(active)?.status==="stopped");
+  console.log("OK · abonnement, seuil, pause, reprise et arrêt depuis la zone de traitement");
   console.log("OK · réception, projection, condition, validation, boîte d’envoi, outil et modèle simulé");
 } finally {
   provider?.destroy();

@@ -34,13 +34,14 @@ pub async fn set_beta(db: &PgPool, id: Uuid, on: bool) -> Result<(), sqlx::Error
     Ok(())
 }
 
-pub async fn insert_run(db: &PgPool, id: Uuid, project: Uuid, workflow_id: &str, trigger: &str, zone: Option<&str>) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO runs (id, project_id, workflow_id, trigger_card, zone_id, status) VALUES ($1, $2, $3, $4, $5, 'running')")
+pub async fn insert_run(db: &PgPool, id: Uuid, project: Uuid, workflow_id: &str, trigger: &str, zone: Option<&str>, zones: &[String]) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO runs (id, project_id, workflow_id, trigger_card, zone_id, zone_ids, status) VALUES ($1, $2, $3, $4, $5, $6, 'running')")
         .bind(id)
         .bind(project)
         .bind(workflow_id)
         .bind(trigger)
         .bind(zone)
+        .bind(zones)
         .execute(db)
         .await?;
     Ok(())
@@ -49,7 +50,7 @@ pub async fn insert_run(db: &PgPool, id: Uuid, project: Uuid, workflow_id: &str,
 /// Exécutions en cours d'un projet (éventuellement limitées à une zone) : (id, workflow_id).
 pub async fn running_runs(db: &PgPool, project: Uuid, zone: Option<&str>) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, workflow_id FROM runs WHERE project_id = $1 AND status = 'running' AND ($2::text IS NULL OR zone_id = $2)",
+        "SELECT id, workflow_id FROM runs WHERE project_id = $1 AND status = 'running' AND ($2::text IS NULL OR $2 = ANY(zone_ids))",
     )
     .bind(project)
     .bind(zone)

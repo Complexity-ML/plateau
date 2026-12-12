@@ -20,13 +20,13 @@ export const TypedEdgeView = memo((props: EdgeProps<TypedEdge>) => {
         labelX={lx}
         labelY={ly}
         labelStyle={{ fontSize: 11, fontWeight: 600, fill: color }}
-        labelBgStyle={{ fill: "#fff" }}
+        labelBgStyle={{ fill: "var(--card)" }}
         labelBgPadding={[6, 3]}
         labelBgBorderRadius={8}
       />
       {data?.live &&
         [0, 0.55, 1.1].map((begin) => (
-          <circle key={begin} r={4.5} fill={color} stroke="#fff" strokeWidth={2}>
+          <circle key={begin} r={4.5} fill={color} style={{ stroke: "var(--card)" }} strokeWidth={2}>
             <animateMotion dur="1.65s" repeatCount="indefinite" begin={`${begin}s`} path={path} />
           </circle>
         ))}

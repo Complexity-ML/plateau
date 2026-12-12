@@ -26,6 +26,20 @@ export type User = { id: string; email: string; isAdmin: boolean };
 export type Me = { user: User | null; providers: { google: boolean; github: boolean }; inviteRequired: boolean };
 export type AdminUser = User & { createdAt: string; password: boolean; google: boolean; github: boolean; projects: number };
 
+export type RunSummary = { status: string; message: string | null; at: string };
+export type ProjectState = { id: string; editedAt: string | null; running: number; pendingProposals: number; lastRun: RunSummary | null };
+export type RecentRun = {
+  id: string;
+  projectId: string;
+  projectName: string;
+  trigger: string;
+  status: string;
+  message: string | null;
+  startedAt: string;
+  endedAt: string | null;
+};
+export type Dashboard = { projects: ProjectState[]; recentRuns: RecentRun[] };
+
 export type SandboxSummary = { byState: Record<string, { count: number; monthlyEur: number }>; inUseHit: number };
 
 async function json<T>(res: Response): Promise<T> {
@@ -63,6 +77,7 @@ export const api = {
   adminUsers: () => fetch("/api/admin/users").then((r) => json<AdminUser[]>(r)),
   adminPatchUser: (id: string, patch: { isAdmin?: boolean }) => send<void>(`/api/admin/users/${id}`, "PATCH", patch),
   adminDeleteUser: (id: string) => send<void>(`/api/admin/users/${id}`, "DELETE"),
+  dashboard: () => fetch("/api/dashboard").then((r) => json<Dashboard>(r)),
   catalog: () => fetch("/api/catalog").then((r) => json<Catalog>(r)),
   projects: () => fetch("/api/projects").then((r) => json<Project[]>(r)),
   project: (id: string) => fetch(`/api/projects/${id}`).then((r) => json<Project>(r)),

@@ -1,12 +1,19 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { ThemeProvider } from "next-themes";
 import "@xyflow/react/dist/style.css";
+import "./index.css";
 import "./styles.css";
 import { api, type Me } from "./api";
 import { Environments } from "./Environments";
 import { Login } from "./Login";
-import { Home } from "./Home";
 import { Editor } from "./Editor";
+import { ProjectsPage } from "./pages/Projects";
+import { TeamsPage } from "./pages/Teams";
+import { AdminPage } from "./pages/Admin";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 function useHashRoute() {
   const [hash, setHash] = useState(location.hash);
@@ -38,17 +45,34 @@ function App() {
     addEventListener("plateau:logout", out);
     return () => removeEventListener("plateau:logout", out);
   }, []);
-  if (error) return <div className="home"><div className="banner error">Serveur injoignable : {error}</div></div>;
+  if (error)
+    return (
+      <div className="mx-auto max-w-md p-10">
+        <Alert variant="destructive">
+          <AlertTitle>Serveur injoignable</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      </div>
+    );
   if (!me) return null;
   if (!me.user) return <Login me={me} onDone={refresh} />;
+  const user = me.user;
   const env = hash.match(/^#\/environments(?:\/([0-9a-f-]{36}))?$/);
-  if (env) return <Environments projectId={env[1]} />;
+  if (env) return <Environments user={user} projectId={env[1]} onLogout={refresh} />;
   const m = hash.match(/^#\/p\/([0-9a-f-]{36})/);
-  return m ? <Editor key={m[1]} projectId={m[1]} /> : <Home user={me.user} onLogout={refresh} />;
+  if (m) return <Editor key={m[1]} projectId={m[1]} />;
+  if (hash.startsWith("#/teams")) return <TeamsPage user={user} onLogout={refresh} />;
+  if (hash.startsWith("#/admin") && user.isAdmin) return <AdminPage user={user} onLogout={refresh} />;
+  return <ProjectsPage user={user} onLogout={refresh} />;
 }
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+      <TooltipProvider>
+        <App />
+        <Toaster richColors position="bottom-right" />
+      </TooltipProvider>
+    </ThemeProvider>
   </StrictMode>,
 );

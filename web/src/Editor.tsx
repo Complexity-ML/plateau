@@ -14,6 +14,23 @@ import {
   type Node,
   type NodeChangeset,
 } from "@xyflow/react";
+import { ArrowLeftIcon, LayoutGridIcon, PlayIcon, PlusIcon, ServerIcon, SquareIcon } from "lucide-react";
+import { useTheme } from "next-themes";
+import { toast } from "sonner";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { api, euro, type Catalog, type Project } from "./api";
 import { CanvasDoc, newId, useConnected, usePeers, useYMap, useYRecord, type BoundsLive, type CardLive, type RunEntry, type WireLive } from "./collab";
 import { payloadOf } from "./demo";
@@ -36,7 +53,6 @@ const nodeTypes = { card: CardNodeView, zone: ZoneNodeView };
 const edgeTypes = { typed: TypedEdgeView };
 
 type AnyNode = CardNode | ZoneNode;
-type Toast = { text: string; action?: { label: string; run: () => void } };
 
 export function Editor({ projectId }: { projectId: string }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -59,8 +75,21 @@ export function Editor({ projectId }: { projectId: string }) {
     return () => doc.destroy();
   }, [projectId]);
 
-  if (error) return <div className="banner error">Impossible d'ouvrir le projet : {error}</div>;
-  if (!catalog || !project || !cd) return <div className="loading">Chargement du canevas…</div>;
+  if (error)
+    return (
+      <div className="mx-auto max-w-lg p-10">
+        <Alert variant="destructive">
+          <AlertTitle>Impossible d'ouvrir le projet</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+        <Button variant="outline" className="mt-4" asChild>
+          <a href="#/">
+            <ArrowLeftIcon /> Mes projets
+          </a>
+        </Button>
+      </div>
+    );
+  if (!catalog || !project || !cd) return <div className="p-10 text-center text-sm text-muted-foreground">Chargement du canevas…</div>;
   return (
     <ReactFlowProvider>
       <Canvas cd={cd} catalog={catalog} project={project} setProject={setProject} />
@@ -95,7 +124,8 @@ function Canvas({
 
   const [runs, setRuns] = useState(10_000);
   const [cost, setCost] = useState<CostEstimate | null>(null);
-  const [toast, setToast] = useState<Toast | null>(null);
+  const { resolvedTheme } = useTheme();
+  const dark = resolvedTheme === "dark";
 
   // ---- Exécution : horloge locale pour faire vivre les paquets sur les fils.
   const [now, setNow] = useState(() => Date.now());
@@ -122,7 +152,8 @@ function Canvas({
   const activity = useMemo(() => new Map(zones.map(z => [z.id, zoneActivity(z, cards, live, runsLive)])), [zones, cards, live, runsLive]);
   const links = useMemo(() => [...wires, ...subscriptions(zones, cards, wires)], [zones, cards, wires]);
 
-  const fail = useCallback((e: unknown) => setToast({ text: e instanceof Error ? e.message : String(e) }), []);
+  const fail = useCallback((e: unknown) => toast.error(e instanceof Error ? e.message : String(e)), []);
+  const notify = useCallback((text: string) => toast.warning(text), []);
 
   const run = useCallback(
     async (triggerId: string) => {
@@ -132,17 +163,16 @@ function Canvas({
       try {
         payload = payloadOf(card);
       } catch {
-        setToast({ text: "Les données d'essai du déclencheur ne sont pas du JSON valide." });
+        notify("Les données d'essai du déclencheur ne sont pas du JSON valide.");
         return;
       }
       try {
         await api.startRun(project.id, triggerId, payload);
-        setToast(null);
       } catch (e) {
         fail(e);
       }
     },
-    [cd, project.id, fail],
+    [cd, project.id, fail, notify],
   );
 
   const decide = useCallback(
@@ -353,13 +383,13 @@ function Canvas({
     (source: string, sourcePort: string, target: string, targetPort: string) => {
       const owner = cd.cards.get(target)?.zoneId;
       if (owner && cd.zones.get(owner)?.entryCard === target) {
-        setToast({text:"Cette entrée écoute déjà un événement. Retirez l’abonnement dans la zone."});
+        notify("Cette entrée écoute déjà un événement. Retirez l’abonnement dans la zone.");
         return;
       }
       const id = `w_${source}_${sourcePort}_${target}_${targetPort}`;
       cd.wires.set(id, { id, source, sourcePort, target, targetPort });
     },
-    [cd],
+    [cd, notify],
   );
 
   const insertBridge = useCallback(
@@ -387,7 +417,6 @@ function Canvas({
         addWire(conn.source, conn.sourceHandle!, id, inPort.id);
         addWire(id, outPort.id, conn.target, conn.targetHandle!);
       });
-      setToast(null);
     },
     [cd, kindOf, portType, addWire],
   );
@@ -405,9 +434,9 @@ function Canvas({
         return;
       }
       const bridge = check.bridge ? kindOf(check.bridge) : undefined;
-      setToast({
-        text: check.reason,
-        action: bridge ? { label: `Insérer « ${bridge.label} » entre les deux`, run: () => insertBridge(conn, bridge.id) } : undefined,
+      toast.warning(check.reason, {
+        duration: bridge ? 12_000 : undefined,
+        action: bridge ? { label: `Insérer « ${bridge.label} »`, onClick: () => insertBridge(conn, bridge.id) } : undefined,
       });
     },
     [cd, portType, addWire, kindOf, insertBridge],
@@ -424,7 +453,7 @@ function Canvas({
     const p = viewCenter();
     const jitter = () => Math.round((Math.random() - 0.5) * 80);
     const id = newId("c");
-    const card: CardInstance = { id, kind: kindId, label: kind.label, x: p.x - 100 + jitter(), y: p.y - 35 + jitter(), config: kindId === "agent" ? {mode:"llm"} : {} };
+    const card: CardInstance = { id, kind: kindId, label: kind.label, x: p.x - 100 + jitter() + (cd.cards.size % 5) * 40, y: p.y - 35 + jitter() + (cd.cards.size % 5) * 110, config: kindId === "agent" ? {mode:"llm"} : {} };
     const zone = Array.from(cd.zones.values()).find((z) => p.x >= z.x && p.x <= z.x + z.width && p.y >= z.y && p.y <= z.y + z.height);
     if (zone) card.zoneId = zone.id;
     cd.cards.set(id, card);
@@ -460,109 +489,183 @@ function Canvas({
   const selectedCard = selectedNode?.type === "card" ? cards.find((c) => c.id === selectedNode.id) : undefined;
   const selectedZone = selectedNode?.type === "zone" ? zones.find((z) => z.id === selectedNode.id) : undefined;
 
+  const triggerToRun = () => {
+    const triggers = cards.filter((c) => kindOf(c.kind)?.family === "trigger");
+    const local = triggers.filter((c) => selectedZone && c.zoneId === selectedZone.id);
+    const chosen =
+      selectedCard && kindOf(selectedCard.kind)?.family === "trigger"
+        ? selectedCard
+        : local.length === 1
+          ? local[0]
+          : triggers.length === 1
+            ? triggers[0]
+            : undefined;
+    if (chosen) run(chosen.id);
+    else notify(triggers.length ? "Sélectionnez le déclencheur à exécuter." : "Ajoutez un déclencheur pour exécuter le flux.");
+  };
+
   return (
-    <div className="editor">
-      <header className="topbar">
-        <a href="#/" className="logo small" title="Projets">
-          P
-        </a>
-        <div className="crumbs">
-          <span className="muted">Plateau</span> <span className="sep">/</span> <strong>{project.name}</strong>
-        </div>
-        <div className="levels" role="group" aria-label="Niveau de zoom">
-          <button className={level === "zones" ? "on" : ""} onClick={() => rf.fitView({ maxZoom: 0.35, duration: 300 })}>
-            Zones
-          </button>
-          <button className={level === "cards" ? "on" : ""} onClick={() => rf.zoomTo(1, { duration: 300 })}>
-            Cartes
-          </button>
-        </div>
-        <div className="spacer" />
-        <span className={`status ${connected ? "ok" : "off"}`}>{connected ? "● Synchronisé" : "● Hors ligne"}</span>
-        <div className="avatars">
+    <div className="flex h-svh flex-col bg-background text-foreground">
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b bg-background px-3">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon" asChild>
+              <a href="#/" aria-label="Retour à mes projets">
+                <ArrowLeftIcon />
+              </a>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Mes projets</TooltipContent>
+        </Tooltip>
+        <Breadcrumb className="min-w-0">
+          <BreadcrumbList className="flex-nowrap">
+            <BreadcrumbItem className="hidden md:inline-flex">
+              <BreadcrumbLink href="#/">Projets</BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator className="hidden md:inline-flex" />
+            <BreadcrumbItem className="min-w-0">
+              <BreadcrumbPage className="truncate font-medium">{project.name}</BreadcrumbPage>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+        {readonly && <Badge variant="secondary">Lecture seule</Badge>}
+        <Tabs
+          value={level}
+          onValueChange={(v) => (v === "zones" ? rf.fitView({ maxZoom: 0.35, duration: 300 }) : rf.zoomTo(1, { duration: 300 }))}
+        >
+          <TabsList>
+            <TabsTrigger value="zones">Zones</TabsTrigger>
+            <TabsTrigger value="cards">Cartes</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <div className="flex-1" />
+        <Badge variant="outline" className={connected ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}>
+          <span className={`size-1.5 rounded-full ${connected ? "bg-emerald-500" : "bg-destructive"}`} />
+          {connected ? "Synchronisé" : "Hors ligne"}
+        </Badge>
+        <div className="hidden -space-x-2 lg:flex">
           {[{ clientId: -1, name: cd.user.name + " (vous)", color: cd.user.color }, ...peers].map((p) => (
-            <span key={p.clientId} className="avatar" style={{ background: p.color }} title={p.name}>
-              {p.name.slice(0, 1)}
-            </span>
+            <Tooltip key={p.clientId}>
+              <TooltipTrigger asChild>
+                <Avatar className="size-7 ring-2 ring-background">
+                  <AvatarFallback className="text-[11px] font-semibold text-white" style={{ background: p.color }}>
+                    {p.name.slice(0, 1).toUpperCase()}
+                  </AvatarFallback>
+                </Avatar>
+              </TooltipTrigger>
+              <TooltipContent>{p.name}</TooltipContent>
+            </Tooltip>
           ))}
         </div>
-        <label className="runs" title="Volume d'exécutions utilisé pour l'estimation">
-          <input type="number" min={0} step={1000} value={runs} onChange={(e) => setRuns(Math.max(0, Number(e.target.value)))} />
-          exéc./mois
-        </label>
-        <div className="total">
-          <span className="muted small">Coût estimé</span>
-          <strong>≈ {cost ? euro(cost.totalMonthlyEur) : "…"}/mois</strong>
+        <Separator orientation="vertical" className="hidden h-6 xl:block" />
+        <div className="hidden items-center gap-2 xl:flex" title="Volume d'exécutions utilisé pour l'estimation">
+          <Input
+            type="number"
+            min={0}
+            step={1000}
+            value={runs}
+            onChange={(e) => setRuns(Math.max(0, Number(e.target.value)))}
+            className="h-8 w-24"
+            aria-label="Exécutions par mois"
+          />
+          <span className="text-xs whitespace-nowrap text-muted-foreground">exéc./mois</span>
         </div>
-        {readonly ? <span className="demo-tag">Lecture seule</span> : <>
-        <label className="beta-toggle" title="Cartes de commande, Bornes et Vérification : séquences validées par paliers">
-          <input type="checkbox" checked={project.betaBounded} onChange={toggleBeta} />
-          Automatisation bornée <span className="beta-tag">bêta</span>
-        </label>
-        {activeRuns.length > 0 && (
-          <button className="stop" onClick={() => stop()} title="Arrêter toutes les exécutions en cours du projet">
-            ■ Tout arrêter ({activeRuns.length})
-          </button>
+        <div className="flex flex-col leading-tight">
+          <span className="text-[11px] text-muted-foreground">Coût estimé</span>
+          <span className="font-mono text-sm font-semibold text-amber-700 dark:text-amber-400">≈ {cost ? euro(cost.totalMonthlyEur) : "…"}/mois</span>
+        </div>
+        {!readonly && (
+          <>
+            <Separator orientation="vertical" className="h-6" />
+            <div className="flex items-center gap-2" title="Cartes de commande, Bornes et Vérification : séquences validées par paliers">
+              <Switch id="beta-bounded" checked={project.betaBounded} onCheckedChange={toggleBeta} />
+              <Label htmlFor="beta-bounded" className="hidden text-xs whitespace-nowrap 2xl:inline">
+                Automatisation bornée
+              </Label>
+              <Badge variant="outline" className="border-rose-300 text-rose-700 dark:border-rose-800 dark:text-rose-300">
+                bêta
+              </Badge>
+            </div>
+            {activeRuns.length > 0 && (
+              <Button variant="destructive" onClick={() => stop()} title="Arrêter toutes les exécutions en cours du projet">
+                <SquareIcon /> Tout arrêter ({activeRuns.length})
+              </Button>
+            )}
+            <Button
+              disabled={engineReady === false}
+              onClick={triggerToRun}
+              title={engineReady === false ? "Le moteur d'exécution (Temporal) n'est pas connecté" : "Exécuter le flux depuis le déclencheur"}
+            >
+              <PlayIcon /> Exécuter
+            </Button>
+            <Button variant="outline" disabled title="Plan de déploiement OpenTofu : semaines 9 à 12">
+              Déployer
+            </Button>
+          </>
         )}
-        <button
-          className="primary"
-          disabled={engineReady === false}
-          onClick={() => {
-            const triggers = cards.filter((c) => kindOf(c.kind)?.family === "trigger");
-            const local = triggers.filter(c=>selectedZone && c.zoneId===selectedZone.id);
-            const chosen = selectedCard && kindOf(selectedCard.kind)?.family === "trigger" ? selectedCard :
-              local.length === 1 ? local[0] : triggers.length === 1 ? triggers[0] : undefined;
-            if (chosen) run(chosen.id);
-            else setToast({ text: triggers.length ? "Sélectionnez le déclencheur à exécuter." : "Ajoutez un déclencheur pour exécuter le flux." });
-          }}
-          title={engineReady === false ? "Le moteur d'exécution (Temporal) n'est pas connecté" : "Exécuter le flux depuis le déclencheur"}
-        >
-          ▶ Exécuter
-        </button>
-        <button className="primary" disabled title="Plan de déploiement OpenTofu : semaines 9 à 12">
-          Déployer
-        </button>
-        </>}
+        <ThemeToggle />
       </header>
 
-      <div className="body">
-        {!readonly && <aside className="palette">
-          <a className="env-jump" href={"#/environments/"+project.id}>Environnements ↗</a>
-          <button className="add-zone" onClick={addZone}>
-            + Zone
-          </button>
-          {!zones.length && cards.length>0 && <button className="add-zone" onClick={organize} title="Regrouper les cartes en place, sans modifier les fils">
-            Organiser en zones
-          </button>}
-          {catalog.families
-            .filter((f) => project.betaBounded || !catalog.cards.some((c) => c.family === f.id && c.beta))
-            .map((f) => (
-            <div key={f.id} className="family">
-              <div className="family-label" style={{ color: FAMILY_COLOR[f.id] }}>
-                {f.label}
-              </div>
-              {catalog.cards
-                .filter((c) => c.family === f.id && (project.betaBounded || !c.beta))
-                .map((c) => (
-                  <button key={c.id} className="palette-item" onClick={() => addCard(c.id)} title={c.description}>
-                    <span className="card-icon" style={{ background: FAMILY_COLOR[c.family] }}>
-                      <Icon name={c.icon} size={12} color="#fff" />
-                    </span>
-                    {c.label}
-                  </button>
-                ))}
+      <div className="flex min-h-0 flex-1">
+        {!readonly && (
+          <aside className="flex w-56 shrink-0 flex-col border-r bg-sidebar">
+            <div className="grid gap-1.5 border-b p-2">
+              <Button variant="outline" size="sm" onClick={addZone} className="justify-start">
+                <PlusIcon /> Zone
+              </Button>
+              {!zones.length && cards.length > 0 && (
+                <Button variant="outline" size="sm" onClick={organize} className="justify-start" title="Regrouper les cartes en place, sans modifier les fils">
+                  <LayoutGridIcon /> Organiser en zones
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" asChild className="justify-start text-muted-foreground">
+                <a href={"#/environments/" + project.id}>
+                  <ServerIcon /> Environnements
+                </a>
+              </Button>
             </div>
-          ))}
-          <div className="legend">
-            {catalog.portTypes.map((p) => (
-              <div key={p.id}>
-                <span className="wire-swatch" style={{ background: p.color }} /> {p.label}
+            <ScrollArea className="min-h-0 flex-1">
+              <div className="p-2">
+                {catalog.families
+                  .filter((f) => project.betaBounded || !catalog.cards.some((c) => c.family === f.id && c.beta))
+                  .map((f) => (
+                    <div key={f.id} className="mb-2">
+                      <div className="px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wide uppercase" style={{ color: FAMILY_COLOR[f.id] }}>
+                        {f.label}
+                      </div>
+                      {catalog.cards
+                        .filter((c) => c.family === f.id && (project.betaBounded || !c.beta))
+                        .map((c) => (
+                          <Button
+                            key={c.id}
+                            variant="ghost"
+                            size="sm"
+                            className="w-full justify-start font-normal"
+                            onClick={() => addCard(c.id)}
+                            title={c.description}
+                          >
+                            <span className="card-icon" style={{ background: FAMILY_COLOR[c.family] }}>
+                              <Icon name={c.icon} size={12} color="#fff" />
+                            </span>
+                            <span className="truncate">{c.label}</span>
+                          </Button>
+                        ))}
+                    </div>
+                  ))}
+                <Separator className="my-2" />
+                <div className="grid gap-1 px-2 pb-2 text-xs text-muted-foreground">
+                  {catalog.portTypes.map((p) => (
+                    <div key={p.id} className="flex items-center gap-2">
+                      <span className="inline-block h-[3px] w-4 rounded" style={{ background: p.color }} /> {p.label}
+                    </div>
+                  ))}
+                </div>
               </div>
-            ))}
-          </div>
-        </aside>}
+            </ScrollArea>
+          </aside>
+        )}
 
-        <div className="flow" ref={wrapper} onPointerMove={onPointerMove} onPointerLeave={() => cd.setCursor(null)}>
+        <div className="flow relative flex-1" ref={wrapper} onPointerMove={onPointerMove} onPointerLeave={() => cd.setCursor(null)}>
           <ReactFlow<AnyNode, TypedEdge>
             nodes={nodes}
             edges={edges}
@@ -577,16 +680,22 @@ function Canvas({
             onConnect={readonly ? undefined : onConnect}
             fitView
             // À l'ouverture on reste au niveau Cartes, même si tout ne tient pas à l'écran.
-            fitViewOptions={{ padding: 0.08, minZoom: 0.45 }}
+            fitViewOptions={{ padding: 0.2, minZoom: 0.45, maxZoom: 1 }}
             minZoom={0.15}
             maxZoom={2}
             deleteKeyCode={readonly ? null : ["Backspace", "Delete"]}
             // Une zone sélectionnée ne doit pas passer au-dessus de ses cartes.
             elevateNodesOnSelect={false}
           >
-            <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} color="#D6D2C6" />
+            <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} color={dark ? "#3f3f46" : "#d4d4d8"} bgColor={dark ? "#121214" : "#fafaf9"} />
             <Controls showInteractive={false} />
-            <MiniMap pannable zoomable nodeColor={(n) => (n.type === "zone" ? (n as ZoneNode).data.zone.color : "#16171B")} />
+            <MiniMap
+              pannable
+              zoomable
+              bgColor={dark ? "#18181b" : "#ffffff"}
+              maskColor={dark ? "rgba(9,9,11,0.6)" : "rgba(244,244,245,0.6)"}
+              nodeColor={(n) => (n.type === "zone" ? (dark ? "#27272a" : (n as ZoneNode).data.zone.color) : dark ? "#a1a1aa" : "#27272a")}
+            />
             <ViewportPortal>
               {peers
                 .filter((p) => p.cursor)
@@ -601,38 +710,35 @@ function Canvas({
             </ViewportPortal>
           </ReactFlow>
           {cards.length === 0 && zones.length === 0 && (
-            <div className="empty">Ajoutez une zone ou une carte depuis la palette de gauche.</div>
-          )}
-          {!readonly && pending.length > 0 && (
-            <div className="proposals">
-              {pending.map((p) => (
-                <div key={p.id} className="proposal">
-                  <div className="proposal-head">
-                    <strong>{p.proposedBy}</strong> propose d'exécuter <strong>« {cd.cards.get(p.trigger)?.label ?? p.trigger} »</strong>
-                  </div>
-                  <div className="proposal-reason">{p.reason}</div>
-                  {!!p.payload && Object.keys(p.payload as object).length > 0 && <pre className="sample">{JSON.stringify(p.payload, null, 2)}</pre>}
-                  <div className="decide">
-                    <button className="primary" onClick={() => api.decideProposal(project.id, p.id, true).catch(fail)}>
-                      Approuver et exécuter
-                    </button>
-                    <button onClick={() => api.decideProposal(project.id, p.id, false).catch(fail)}>Refuser</button>
-                  </div>
-                </div>
-              ))}
+            <div className="pointer-events-none absolute inset-x-0 top-[40%] text-center text-sm text-muted-foreground">
+              {readonly ? "Ce projet est vide." : "Ajoutez une zone ou une carte depuis la palette de gauche."}
             </div>
           )}
-          {toast && (
-            <div className="toast">
-              <span>{toast.text}</span>
-              {toast.action && (
-                <button className="primary" onClick={toast.action.run}>
-                  {toast.action.label}
-                </button>
-              )}
-              <button className="ghost" onClick={() => setToast(null)} aria-label="Fermer">
-                ✕
-              </button>
+          {!readonly && pending.length > 0 && (
+            <div className="absolute top-3 left-1/2 z-10 grid w-[min(520px,90%)] -translate-x-1/2 gap-2">
+              {pending.map((p) => (
+                <Card key={p.id} size="sm" className="shadow-lg ring-violet-400 dark:ring-violet-700">
+                  <CardHeader>
+                    <CardTitle className="text-sm font-normal">
+                      <strong>{p.proposedBy}</strong> propose d'exécuter <strong>« {cd.cards.get(p.trigger)?.label ?? p.trigger} »</strong>
+                    </CardTitle>
+                    <CardDescription>{p.reason}</CardDescription>
+                  </CardHeader>
+                  {!!p.payload && Object.keys(p.payload as object).length > 0 && (
+                    <CardContent>
+                      <pre className="sample">{JSON.stringify(p.payload, null, 2)}</pre>
+                    </CardContent>
+                  )}
+                  <CardFooter className="gap-2">
+                    <Button size="sm" onClick={() => api.decideProposal(project.id, p.id, true).catch(fail)}>
+                      Approuver et exécuter
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => api.decideProposal(project.id, p.id, false).catch(fail)}>
+                      Refuser
+                    </Button>
+                  </CardFooter>
+                </Card>
+              ))}
             </div>
           )}
         </div>

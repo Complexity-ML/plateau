@@ -1,5 +1,7 @@
 import { memo } from "react";
 import { Handle, NodeResizer, Position, type Node, type NodeProps } from "@xyflow/react";
+import { SquareIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { euro, type Catalog } from "./api";
 import { FAMILY_COLOR, Icon } from "./icons";
 import type { CardInstance } from "./types/generated/CardInstance";
@@ -89,7 +91,7 @@ export const CardNodeView = memo(({ data, selected }: NodeProps<CardNode>) => {
           </div>
         </div>
         {kind.writes_externally && (
-          <span className="badge warn" title="Action simulée">
+          <span className="lock" title="Action simulée">
             <Icon name="lock" size={11} />
           </span>
         )}
@@ -103,11 +105,13 @@ export const CardNodeView = memo(({ data, selected }: NodeProps<CardNode>) => {
         </div>
       )}
       {status === "waiting" && live && onDecide && (
-        <div className="decide nodrag">
-          <button className="primary" onClick={() => onDecide(card.id, live.runId, true)}>
+        <div className="nodrag mt-2 flex gap-1.5">
+          <Button size="xs" onClick={() => onDecide(card.id, live.runId, true)}>
             Valider
-          </button>
-          <button onClick={() => onDecide(card.id, live.runId, false)}>Refuser</button>
+          </Button>
+          <Button size="xs" variant="outline" onClick={() => onDecide(card.id, live.runId, false)}>
+            Refuser
+          </Button>
         </div>
       )}
       {kind.inputs.map((p, i) => (
@@ -144,13 +148,13 @@ export const ZoneNodeView = memo(({ id, data, selected }: NodeProps<ZoneNode>) =
   const count = members.length;
   const over = !!zone.monthlyAlert && (cost ?? 0) >= zone.monthlyAlert;
   return (
-    <div className={`zone ${zone.paused ? "paused" : ""} ${summary ? "summary" : ""} ${selected ? "selected" : ""}`} style={{ background: zone.color }}>
+    <div className={`zone ${zone.paused ? "paused" : ""} ${summary ? "summary" : ""} ${selected ? "selected" : ""}`} style={{ "--zone": zone.color } as React.CSSProperties}>
       {!summary && (
         <NodeResizer
           isVisible={!!selected}
           minWidth={200}
           minHeight={140}
-          color="#16171B"
+          color="var(--foreground)"
           onResizeEnd={(_, r) => onResize(id, r)}
         />
       )}
@@ -159,12 +163,18 @@ export const ZoneNodeView = memo(({ id, data, selected }: NodeProps<ZoneNode>) =
         {!summary && <span className={`zone-state ${errors || over ? "alert" : waiting ? "waiting" : ""}`}>{over ? "Seuil atteint" : state}</span>}
         <span className="zone-right">
           {onStop && running > 0 && (
-            <button className="stop nodrag" onClick={(e) => {
+            <Button
+              size="xs"
+              variant="destructive"
+              className="nodrag"
+              onClick={(e) => {
                 e.stopPropagation();
                 onStop(zone.id);
-              }} title="Arrêter les flux entiers dont le plan inclut cette zone">
-              ■ Arrêter
-            </button>
+              }}
+              title="Arrêter les flux entiers dont le plan inclut cette zone"
+            >
+              <SquareIcon /> Arrêter
+            </Button>
           )}
           {cost !== undefined && <span className="zone-cost">≈ {euro(cost)}/mois</span>}
         </span>

@@ -22,6 +22,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/wires/check", get(check_wire))
         .route("/api/projects", get(list_projects).post(crate::teams::create_project))
         .route("/api/engine", get(engine_status))
+        .route("/api/dashboard", get(dashboard))
         .route("/api/projects/{id}", get(get_project).patch(crate::teams::patch_project).delete(crate::teams::delete_project))
         .route("/api/projects/{id}/runs", axum::routing::post(start_run))
         .route("/api/projects/{id}/runs/{run}/decision", axum::routing::post(decide))
@@ -82,6 +83,58 @@ async fn check_wire(Query(q): Query<WireQuery>) -> Json<WireCheck> {
 
 async fn list_projects(State(s): State<AppState>, Extension(me): Extension<Account>) -> ApiResult<Json<Vec<db::Project>>> {
     Ok(Json(db::projects_for(&s.db, me.id, false).await?))
+}
+
+/// Tableau de bord : état de chaque projet accessible et dernières exécutions.
+async fn dashboard(State(s): State<AppState>, Extension(me): Extension<Account>) -> ApiResult<Json<serde_json::Value>> {
+    let rows = sqlx::query(
+        "WITH mine AS (SELECT p.id, p.name FROM projects p WHERE archived_at IS NULL AND project_role(p, $1) IS NOT NULL)
+         SELECT m.id,
+                d.updated_at AS edited_at,
+                (SELECT count(*) FROM runs r WHERE r.project_id = m.id AND r.status = 'running') AS running,
+                (SELECT count(*) FROM proposals x WHERE x.project_id = m.id AND x.status = 'pending') AS pending,
+                l.status AS last_status, l.message AS last_message, l.started_at AS last_at
+         FROM mine m
+         LEFT JOIN canvas_docs d ON d.project_id = m.id
+         LEFT JOIN LATERAL (SELECT status, message, started_at FROM runs r WHERE r.project_id = m.id ORDER BY started_at DESC LIMIT 1) l ON true",
+    )
+    .bind(me.id)
+    .fetch_all(&s.db)
+    .await?;
+    use sqlx::Row;
+    let projects: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|r| {
+            let last: Option<String> = r.get("last_status");
+            json!({
+                "id": r.get::<Uuid, _>("id"),
+                "editedAt": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("edited_at"),
+                "running": r.get::<i64, _>("running"),
+                "pendingProposals": r.get::<i64, _>("pending"),
+                "lastRun": last.map(|st| json!({ "status": st, "message": r.get::<Option<String>, _>("last_message"), "at": r.get::<chrono::DateTime<chrono::Utc>, _>("last_at") })),
+            })
+        })
+        .collect();
+    let recent = sqlx::query(
+        "SELECT r.id, r.project_id, p.name, r.trigger_card, r.status, r.message, r.started_at, r.ended_at
+         FROM runs r JOIN projects p ON p.id = r.project_id
+         WHERE p.archived_at IS NULL AND project_role(p, $1) IS NOT NULL
+         ORDER BY r.started_at DESC LIMIT 8",
+    )
+    .bind(me.id)
+    .fetch_all(&s.db)
+    .await?;
+    let recent: Vec<serde_json::Value> = recent
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.get::<Uuid, _>("id"), "projectId": r.get::<Uuid, _>("project_id"), "projectName": r.get::<String, _>("name"),
+                "trigger": r.get::<String, _>("trigger_card"), "status": r.get::<String, _>("status"), "message": r.get::<Option<String>, _>("message"),
+                "startedAt": r.get::<chrono::DateTime<chrono::Utc>, _>("started_at"), "endedAt": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("ended_at"),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "projects": projects, "recentRuns": recent })))
 }
 
 async fn require_project(s: &AppState, id: Uuid) -> ApiResult<db::Project> {

@@ -1,6 +1,21 @@
 import { useEffect, useState } from "react";
-import { api, type Project } from "./api";
-import "./environments.css";
+import { ArrowLeftIcon, PlusIcon, ServerIcon, UploadIcon } from "lucide-react";
+import { api, type Project, type User } from "./api";
+import { AppShell } from "@/components/app-shell";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 
 type Source = {
   id:string; name:string; kind:string; owned:boolean; managed:boolean; total:number;
@@ -34,28 +49,47 @@ function ImportForm({source,close,saved}:{source?:Source;close:()=>void;saved:(i
     } catch(e) {setError(e instanceof SyntaxError?"JSON invalide. Vérifiez le contenu du document.":String(e));}
     finally {setBusy(false);}
   }
-  return <form className="env-form" onSubmit={e=>{e.preventDefault();void save();}}>
-    <h2>{source?"Remplacer la description":"Importer un environnement"}</h2>
-    <p>Choisissez une description OpenAPI 3 ou un manifeste JSON. Le registre est partagé sur cette instance. N’importez aucun secret ni donnée client.</p>
-    <label className="field">Nom de l’environnement<input value={name} onChange={e=>setName(e.target.value)} maxLength={100} required placeholder="Ex. Gestion des stocks" /></label>
-    <label className="field">Fichier JSON<input type="file" accept=".json,application/json" onChange={async e=>{
-      const file=e.target.files?.[0];
-      if(!file)return;
-      if(file.size>2_000_000){setError("Fichier trop volumineux (2 Mo maximum).");return;}
-      setError("");setText(await file.text());
-      if(!name)setName(file.name.replace(/\.json$/i,""));
-    }}/></label>
-    <label className="field">Description JSON<textarea className="code" rows={10} value={text} onChange={e=>setText(e.target.value)} required placeholder='{"capabilities": […]}'/></label>
-    {!text && <button type="button" className="ghost" onClick={()=>{setText(JSON.stringify(example,null,2));if(!name)setName("Exemple · Inventaire");}}>Charger un exemple modifiable</button>}
-    {error && <p className="banner error" role="alert">{error}</p>}
-    <div className="env-actions">
-      <button type="button" onClick={close}>Annuler</button>
-      <button className="primary" disabled={busy || !text.trim() || !name.trim()}>{source?"Remplacer les capacités":"Importer"}</button>
-    </div>
-  </form>;
+  return <Card>
+    <form onSubmit={e=>{e.preventDefault();void save();}}>
+      <CardHeader>
+        <CardTitle>{source?"Remplacer la description":"Importer un environnement"}</CardTitle>
+        <CardDescription>Choisissez une description OpenAPI 3 ou un manifeste JSON. Le registre est partagé sur cette instance : n’importez aucun secret ni donnée client.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="env-name">Nom de l’environnement</FieldLabel>
+            <Input id="env-name" value={name} onChange={e=>setName(e.target.value)} maxLength={100} required placeholder="Ex. Gestion des stocks" />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="env-file">Fichier JSON</FieldLabel>
+            <Input id="env-file" type="file" accept=".json,application/json" onChange={async e=>{
+              const file=e.target.files?.[0];
+              if(!file)return;
+              if(file.size>2_000_000){setError("Fichier trop volumineux (2 Mo maximum).");return;}
+              setError("");setText(await file.text());
+              if(!name)setName(file.name.replace(/\.json$/i,""));
+            }}/>
+          </Field>
+          <Field data-invalid={!!error||undefined}>
+            <FieldLabel htmlFor="env-json">Description JSON</FieldLabel>
+            <Textarea id="env-json" className="min-h-48 font-mono text-xs" value={text} onChange={e=>setText(e.target.value)} required placeholder='{"capabilities": […]}'/>
+            {!text && <FieldDescription><Button type="button" variant="link" className="h-auto p-0" onClick={()=>{setText(JSON.stringify(example,null,2));if(!name)setName("Exemple · Inventaire");}}>Charger un exemple modifiable</Button></FieldDescription>}
+            {error && <FieldError>{error}</FieldError>}
+          </Field>
+        </FieldGroup>
+      </CardContent>
+      <CardFooter className="mt-6 justify-end gap-2">
+        <Button type="button" variant="outline" onClick={close}>Annuler</Button>
+        <Button disabled={busy || !text.trim() || !name.trim()}><UploadIcon/>{source?"Remplacer les capacités":"Importer"}</Button>
+      </CardFooter>
+    </form>
+  </Card>;
 }
 
-export function Environments({projectId}:{projectId?:string}) {
+const ALL="__all__";
+
+export function Environments({user,projectId,onLogout}:{user:User;projectId?:string;onLogout:()=>void}) {
   const [sources,setSources]=useState<Source[]>();
   const [projects,setProjects]=useState<Project[]>([]);
   const [selected,setSelected]=useState("");
@@ -95,60 +129,95 @@ export function Environments({projectId}:{projectId?:string}) {
   }
   const visible=items.filter(i=>(!type||i.kind===type)&&JSON.stringify(i).toLowerCase().includes(query.trim().toLowerCase()));
   const byId=new Map(items.map(item=>[item.id,item]));
-  return <main className="env-page">
-    <header className="env-top">
-      <a className="logo" href="#/" aria-label="Accueil Plateau">P</a>
-      <a href={projectId?"#/p/"+projectId:"#/"}>← {project?.name??"Projets"}</a>
-      <button className="primary" onClick={()=>setEdit(null)}>+ Importer</button>
-    </header>
-    <h1>Environnements</h1>
-    <p className="muted">Les sources sont partagées sur cette instance. Explorez leurs capacités avant de les associer à vos projets.</p>
-    {error && <p className="banner error" role="alert">{error} <button onClick={reload}>Réessayer</button></p>}
-    <div className="env-layout">
-      <nav className="env-nav" aria-label="Sources">
-        <h3>Sources · {sources?.length??"…"}</h3>
-        {sources?.map(s=><button key={s.id} aria-pressed={s.id===current?.id && edit===undefined} onClick={()=>{setSelected(s.id);setEdit(undefined);}}>
-          <strong>{s.name}</strong><small>{label(s.kind)} · {s.total} {s.error?"· Indisponible":s.managed?"· Synchronisé":"· Import"}</small>
-        </button>)}
-        <details><summary>Connecter un service</summary>
-          <p>Pour une synchronisation automatique, configurez le serveur avec <code>PLATEAU_SOURCES_JSON</code>. Les adresses et jetons restent côté serveur.</p>
-          <p>Les sources OpenAPI, MCP et les manifestes distants sont interrogés toutes les cinq minutes.</p>
-          <p>Pour un fichier CSV, JSON ou SQLite, le connecteur <code>connectors/local.py</code> génère un manifeste importable.</p>
-        </details>
-      </nav>
-      <section className="env-panel">
+  return <AppShell user={user} section="environments" title="Environnements" onLogout={onLogout} actions={<>
+    {projectId && <Button variant="ghost" asChild><a href={"#/p/"+projectId}><ArrowLeftIcon/>{project?.name??"Retour au projet"}</a></Button>}
+    <Button onClick={()=>setEdit(null)}><PlusIcon/>Importer</Button>
+  </>}>
+    <p className="max-w-2xl text-sm text-muted-foreground">Les sources sont partagées sur cette instance. Explorez leurs capacités avant de les associer à vos projets.</p>
+    {error && <Alert variant="destructive"><AlertDescription className="flex items-center gap-3">{error}<Button size="sm" variant="outline" onClick={reload}>Réessayer</Button></AlertDescription></Alert>}
+    <div className="grid items-start gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+      <Card className="gap-2 py-3">
+        <CardHeader className="px-3"><CardDescription>Sources · {sources?.length??"…"}</CardDescription></CardHeader>
+        <CardContent className="grid gap-1 px-2">
+          {!sources && <Skeleton className="h-16"/>}
+          {sources?.map(s=>{
+            const on=s.id===current?.id && edit===undefined;
+            return <button key={s.id} aria-pressed={on} onClick={()=>{setSelected(s.id);setEdit(undefined);}}
+              className={cn("grid gap-0.5 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-accent",on&&"bg-accent")}>
+              <span className="font-medium">{s.name}</span>
+              <span className="text-xs text-muted-foreground">{label(s.kind)} · {s.total} {s.error?"· Indisponible":s.managed?"· Synchronisé":"· Import"}</span>
+            </button>;
+          })}
+          <Collapsible className="mt-2 border-t px-2 pt-3 text-sm">
+            <CollapsibleTrigger className="font-medium">Connecter un service</CollapsibleTrigger>
+            <CollapsibleContent className="grid gap-2 pt-2 text-muted-foreground">
+              <p>Pour une synchronisation automatique, configurez le serveur avec <code>PLATEAU_SOURCES_JSON</code>. Les adresses et jetons restent côté serveur.</p>
+              <p>Les sources OpenAPI, MCP et les manifestes distants sont interrogés toutes les cinq minutes.</p>
+              <p>Pour un fichier CSV, JSON ou SQLite, le connecteur <code>connectors/local.py</code> génère un manifeste importable.</p>
+            </CollapsibleContent>
+          </Collapsible>
+        </CardContent>
+      </Card>
+      <div className="min-w-0">
         {edit!==undefined ? <ImportForm key={edit?.id??"new"} source={edit??undefined} close={()=>setEdit(undefined)} saved={id=>{setSelected(id);setEdit(undefined);reload();}}/> :
-        !sources ? <p>Chargement…</p> : !current ? <>
-          <h2>Explorez votre premier environnement</h2>
-          <p>Importez un fichier OpenAPI ou un manifeste JSON pour découvrir les ressources, actions et événements disponibles. Vous pouvez commencer sans projet.</p>
-          <button className="primary" onClick={()=>setEdit(null)}>Importer une description</button>
-        </> : <>
-          <div className="env-heading"><h2>{current.name}</h2><span>{label(current.kind)} · v{current.revision}</span></div>
-          <p className="muted">{current.managed?"Dernière synchronisation":"Import local"} · {current.syncedAt ? new Date(current.syncedAt).toLocaleString("fr-FR"):"En attente"}</p>
-          {current.error && <p className="banner warn">{current.error} Les données affichées peuvent être anciennes.</p>}
-          <details className="env-links" open={!!projectId}><summary>Projets associés · {current.projects.length}</summary>
-            {!projects.length && <p>Vous pourrez associer cet environnement après la création d’un projet.</p>}
-            {projects.map(p=><label key={p.id}><input type="checkbox" disabled={p.role==="reader" || (!current.owned && !current.projects.includes(p.id))} checked={current.projects.includes(p.id)} onChange={e=>toggle(p.id,e.target.checked)}/>{p.name}</label>)}
-          </details>
-          <div className="env-search">
-            <input type="search" value={query} aria-label="Rechercher une capacité" placeholder="Rechercher une capacité ou un champ" onChange={e=>setQuery(e.target.value)}/>
-            <select aria-label="Type de capacité" value={type} onChange={e=>setType(e.target.value)}>
-              <option value="">Tous les types</option>
-              {[...new Set(items.map(i=>i.kind))].map(k=><option key={k} value={k}>{label(k)}</option>)}
-            </select>
-          </div>
-          <p className="muted small">{visible.length} capacité{visible.length===1?"":"s"} · consultation seule</p>
-          {visible.slice(0,limit).map(i=><details key={i.id} className="env-item">
-            <summary><span>{label(i.kind)}</span> <strong>{i.name}</strong>{i.state && <em>{i.state}</em>}</summary>
-            {i.description && <p>{i.description}</p>}
-            <p className="muted small">{i.id}</p>
-            {!!i.fields?.length && <p>Champs · {i.fields.join(", ")}</p>}
-            {!!i.related?.length && <p>Relations · {i.related.map(id=>byId.get(id)?.name??id).join(", ")}</p>}
-          </details>)}
-          {visible.length>limit && <button onClick={()=>setLimit(n=>n+50)}>Afficher la suite</button>}
-          {current.owned && !current.managed && <div className="env-actions"><button onClick={()=>setEdit(current)}>Mettre à jour</button><button className="ghost" onClick={remove}>Retirer du registre</button></div>}
-        </>}
-      </section>
+        !sources ? <Skeleton className="h-64"/> : !current ? <Empty className="border border-dashed">
+          <EmptyHeader>
+            <EmptyMedia variant="icon"><ServerIcon/></EmptyMedia>
+            <EmptyTitle>Explorez votre premier environnement</EmptyTitle>
+            <EmptyDescription>Importez un fichier OpenAPI ou un manifeste JSON pour découvrir les ressources, actions et événements disponibles. Vous pouvez commencer sans projet.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent><Button onClick={()=>setEdit(null)}><UploadIcon/>Importer une description</Button></EmptyContent>
+        </Empty> : <Card>
+          <CardHeader>
+            <CardTitle>{current.name}</CardTitle>
+            <CardDescription>{current.managed?"Dernière synchronisation":"Import local"} · {current.syncedAt ? new Date(current.syncedAt).toLocaleString("fr-FR"):"En attente"}</CardDescription>
+            <CardAction><Badge variant="secondary">{label(current.kind)} · v{current.revision}</Badge></CardAction>
+          </CardHeader>
+          <CardContent className="grid gap-4">
+            {current.error && <Alert><AlertDescription>{current.error} Les données affichées peuvent être anciennes.</AlertDescription></Alert>}
+            <Collapsible defaultOpen={!!projectId} className="rounded-lg border p-3">
+              <CollapsibleTrigger className="text-sm font-medium">Projets associés · {current.projects.length}</CollapsibleTrigger>
+              <CollapsibleContent className="grid gap-2 pt-3">
+                {!projects.length && <p className="text-sm text-muted-foreground">Vous pourrez associer cet environnement après la création d’un projet.</p>}
+                {projects.map(p=><Label key={p.id} className="font-normal">
+                  <Checkbox disabled={p.role==="reader" || (!current.owned && !current.projects.includes(p.id))} checked={current.projects.includes(p.id)} onCheckedChange={v=>toggle(p.id,v===true)}/>{p.name}
+                </Label>)}
+              </CollapsibleContent>
+            </Collapsible>
+            <div className="flex flex-wrap gap-2">
+              <Input type="search" className="min-w-48 flex-1" value={query} aria-label="Rechercher une capacité" placeholder="Rechercher une capacité ou un champ" onChange={e=>setQuery(e.target.value)}/>
+              <Select value={type||ALL} onValueChange={v=>setType(v===ALL?"":v)}>
+                <SelectTrigger className="w-44" aria-label="Type de capacité"><SelectValue/></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>Tous les types</SelectItem>
+                  {[...new Set(items.map(i=>i.kind))].map(k=><SelectItem key={k} value={k}>{label(k)}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <p className="text-xs text-muted-foreground">{visible.length} capacité{visible.length===1?"":"s"} · consultation seule</p>
+            <div className="divide-y rounded-lg border">
+              {visible.slice(0,limit).map(i=><Collapsible key={i.id} className="px-3 py-2 text-sm">
+                <CollapsibleTrigger className="flex w-full items-center gap-3 text-left">
+                  <Badge variant="outline" className="w-24 justify-center">{label(i.kind)}</Badge>
+                  <span className="font-medium">{i.name}</span>
+                  {i.state && <span className="text-blue-600 dark:text-blue-400">{i.state}</span>}
+                </CollapsibleTrigger>
+                <CollapsibleContent className="grid gap-1 pt-2 pl-27 text-muted-foreground">
+                  {i.description && <p>{i.description}</p>}
+                  <p className="text-xs">{i.id}</p>
+                  {!!i.fields?.length && <p>Champs · {i.fields.join(", ")}</p>}
+                  {!!i.related?.length && <p>Relations · {i.related.map(id=>byId.get(id)?.name??id).join(", ")}</p>}
+                </CollapsibleContent>
+              </Collapsible>)}
+            </div>
+            {visible.length>limit && <Button variant="outline" onClick={()=>setLimit(n=>n+50)}>Afficher la suite</Button>}
+          </CardContent>
+          {current.owned && !current.managed && <CardFooter className="gap-2">
+            <Button variant="outline" onClick={()=>setEdit(current)}>Mettre à jour</Button>
+            <Button variant="ghost" className="text-destructive" onClick={remove}>Retirer du registre</Button>
+          </CardFooter>}
+        </Card>}
+      </div>
     </div>
-  </main>;
+  </AppShell>;
 }

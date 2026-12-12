@@ -16,7 +16,7 @@ import { api, euro, type Palette, type Review, type Catalog } from "./api";
 import type { BoundsLive, CanvasDoc, CardLive, RunEntry } from "./collab";
 import { suggestions } from "./bindings";
 import { STATUS_LABEL } from "./nodes";
-import { FAMILY_COLOR, Icon } from "./icons";
+import { FAMILY_COLOR, Icon, operationIcon } from "./icons";
 import type { CardInstance } from "./types/generated/CardInstance";
 import type { ConfigField } from "./types/generated/ConfigField";
 import type { Zone } from "./types/generated/Zone";
@@ -213,11 +213,12 @@ export function CardInspector({
   const paths = suggestions(cd, card);
   const patch = (key: string, value: unknown) => cd.patchCard(card.id, { config: { ...card.config, [key]: value } });
   const color = (t: string) => catalog.portTypes.find((p) => p.id === t);
+  const op = card.kind.startsWith("source_") && typeof card.config.capabilityId === "string" ? operationIcon(card.config.capabilityId, card.kind === "source_write" ? "write" : "read") : undefined;
   return (
     <Panel>
       <div className="flex items-center gap-3">
-        <span className="card-icon big" style={{ background: FAMILY_COLOR[kind.family] }}>
-          <Icon name={kind.icon} size={18} color="#fff" />
+        <span className="card-icon big" style={{ background: op?.color ?? FAMILY_COLOR[kind.family] }}>
+          <Icon name={op?.icon ?? kind.icon} size={18} color="#fff" />
         </span>
         <div className="min-w-0 flex-1">
           <Input

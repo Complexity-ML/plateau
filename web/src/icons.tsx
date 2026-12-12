@@ -15,7 +15,40 @@ const PATHS: Record<string, string> = {
   play: "M7 4l13 8-13 8z",
   stop: "M6 6h12v12H6z",
   lock: "M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3",
+  plus: "M12 5v14M5 12h14",
+  pencil: "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",
+  code: "M8 8l-4 4 4 4M16 8l4 4-4 4",
+  globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3z",
+  plug: "M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5",
 };
+
+/** Icône d'un type de service : base de données, application en ligne, serveur MCP. */
+export function serviceIcon(kind: string) {
+  return kind === "postgres" || kind === "mysql" ? "data" : kind === "mcp" ? "plug" : kind === "openapi" ? "globe" : "data";
+}
+
+/** Icône et couleur d'une carte de service, d'après l'opération (lire, ajouter, modifier, supprimer…). */
+export function operationIcon(capabilityId: string, access?: string): { icon: string; color: string } {
+  const read = { color: "#2457C5" }, write = { color: "#B4472B" };
+  const [scope, op, method] = [capabilityId.split(":")[0], capabilityId.split(":")[1] ?? "", (capabilityId.split(":")[1] ?? "").split(" ")[0]];
+  if (scope === "db") {
+    if (op === "sql") return { icon: "code", ...read };
+    if (op === "read") return { icon: "search", ...read };
+    if (op === "insert") return { icon: "plus", ...write };
+    if (op === "update") return { icon: "pencil", ...write };
+    if (op === "delete") return { icon: "trash", ...write };
+  }
+  if (scope === "paths") {
+    if (method === "GET" || method === "HEAD") return { icon: "search", ...read };
+    if (method === "POST") return { icon: "plus", ...write };
+    if (method === "PUT" || method === "PATCH") return { icon: "pencil", ...write };
+    if (method === "DELETE") return { icon: "trash", ...write };
+  }
+  if (scope === "webhooks") return { icon: "trigger", color: "#9A6406" };
+  if (scope === "tool") return { icon: "tool", ...(access === "read" ? read : write) };
+  return { icon: "data", ...(access === "write" ? write : read) };
+}
 
 export function Icon({ name, size = 16, color = "currentColor" }: { name: string; size?: number; color?: string }) {
   return (

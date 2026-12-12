@@ -23,6 +23,92 @@ pub struct Source {
     /// Adresse de base des opérations OpenAPI (servers[0].url), sinon l'origine du document.
     #[serde(default)]
     pub base: String,
+    /// Façon d'envoyer la clé. Vide : jeton « Authorization: Bearer » s'il y a une clé.
+    #[serde(default)]
+    pub auth: Auth,
+}
+
+/// Comment le service attend sa clé.
+#[derive(Deserialize, serde::Serialize, Clone, Default, Debug, PartialEq)]
+pub struct Auth {
+    /// « bearer », « header » (en-tête nommé), « query » (paramètre d'adresse nommé) ou « basic ».
+    #[serde(default)]
+    pub mode: String,
+    /// Nom de l'en-tête ou du paramètre.
+    #[serde(default)]
+    pub name: String,
+}
+
+impl Auth {
+    pub fn check(&self) -> Result<()> {
+        match self.mode.as_str() {
+            "" | "bearer" | "basic" => Ok(()),
+            "header" => {
+                ensure!(
+                    reqwest::header::HeaderName::from_bytes(self.name.as_bytes()).is_ok()
+                        && !matches!(self.name.to_ascii_lowercase().as_str(), "host" | "content-length" | "content-type" | "cookie"),
+                    "Nom d'en-tête invalide"
+                );
+                Ok(())
+            }
+            "query" => {
+                ensure!(!self.name.trim().is_empty() && self.name.len() <= 100, "Nom du paramètre requis");
+                Ok(())
+            }
+            _ => anyhow::bail!("Mode d'identification inconnu"),
+        }
+    }
+}
+
+impl Source {
+    /// En-tête à envoyer : (nom, valeur), selon le mode d'identification.
+    fn header(&self) -> Option<(String, String)> {
+        if self.token.is_empty() {
+            return None;
+        }
+        match self.auth.mode.as_str() {
+            "query" => None,
+            "header" => Some((self.auth.name.clone(), self.token.clone())),
+            "basic" => {
+                use base64::Engine as _;
+                Some(("authorization".into(), format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(&self.token))))
+            }
+            _ => Some(("authorization".into(), format!("Bearer {}", self.token))),
+        }
+    }
+
+    /// Adresse avec la clé en paramètre si le service l'attend ainsi.
+    fn with_key(&self, mut url: reqwest::Url) -> reqwest::Url {
+        if self.auth.mode == "query" && !self.token.is_empty() {
+            url.query_pairs_mut().append_pair(&self.auth.name, &self.token);
+        }
+        url
+    }
+
+    fn authorize(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match self.header() {
+            Some((k, v)) => req.header(k, v),
+            None => req,
+        }
+    }
+
+    fn mcp_config(&self) -> Result<StreamableHttpClientTransportConfig> {
+        let url = self.with_key(check_url(&self.url)?);
+        let mut config = StreamableHttpClientTransportConfig::with_uri(url.to_string());
+        match self.header() {
+            Some((k, v)) if k == "authorization" && v.starts_with("Bearer ") => {
+                config = config.auth_header(v["Bearer ".len()..].to_string());
+            }
+            Some((k, v)) => {
+                config.custom_headers.insert(
+                    reqwest::header::HeaderName::from_bytes(k.as_bytes())?,
+                    reqwest::header::HeaderValue::from_str(&v).context("Clé invalide pour un en-tête")?,
+                );
+            }
+            None => {}
+        }
+        Ok(config)
+    }
 }
 
 /// Lecture (GET, HEAD, outil MCP en lecture seule) ou écriture (tout le reste).
@@ -181,10 +267,7 @@ pub fn parse(kind: &str, doc: &Value) -> Result<Value> {
 }
 
 async fn mcp(source: &Source, client: reqwest::Client) -> Result<Value> {
-    let mut config = StreamableHttpClientTransportConfig::with_uri(source.url.clone());
-    if !source.token.is_empty() {
-        config = config.auth_header(source.token.clone());
-    }
+    let config = source.mcp_config()?;
     let transport = StreamableHttpClientTransport::with_client(client, config);
     let peer = ClientConfig::default().serve(transport).await?;
     let info = peer.peer_info().context("Initialisation MCP incomplète")?;
@@ -272,18 +355,44 @@ async fn body(mut res: reqwest::Response, max: usize) -> Result<Vec<u8>> {
 
 /// Découvre les capacités. Pour OpenAPI, renvoie aussi l'adresse de base des opérations.
 pub async fn fetch(source: &Source) -> Result<(Value, String)> {
+    fetch_full(source).await.map(|(items, base, _)| (items, base))
+}
+
+/// Mode d'identification déclaré par le document OpenAPI (securitySchemes), s'il y en a un.
+pub fn declared_auth(doc: &Value) -> Option<Auth> {
+    let schemes = doc["components"]["securitySchemes"].as_object()?;
+    let wanted: Vec<&str> = doc["security"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r.as_object())
+        .flat_map(|r| r.keys().map(String::as_str))
+        .collect();
+    let scheme = wanted
+        .iter()
+        .find_map(|k| schemes.get(*k))
+        .or_else(|| schemes.values().next())?;
+    let auth = |mode: &str, name: &str| Some(Auth { mode: mode.into(), name: name.into() });
+    match (scheme["type"].as_str()?, scheme["in"].as_str(), scheme["scheme"].as_str()) {
+        ("apiKey", Some("header"), _) => auth("header", scheme["name"].as_str()?),
+        ("apiKey", Some("query"), _) => auth("query", scheme["name"].as_str()?),
+        ("http", _, Some(s)) if s.eq_ignore_ascii_case("basic") => auth("basic", ""),
+        ("http", _, _) | ("oauth2", _, _) | ("openIdConnect", _, _) => auth("bearer", ""),
+        _ => None,
+    }
+}
+
+/// Comme `fetch`, avec le mode d'identification déclaré par le document.
+pub async fn fetch_full(source: &Source) -> Result<(Value, String, Option<Auth>)> {
     if super::database::is_database(&source.kind) {
         let items = super::database::discover(&source.kind, &source.url, &source.token).await?;
-        return Ok((checked(items)?, String::new()));
+        return Ok((checked(items)?, String::new(), None));
     }
     let url = check_url(&source.url)?;
     if source.kind == "mcp" {
-        return Ok((mcp(source, client()?).await?, source.url.clone()));
+        return Ok((mcp(source, client()?).await?, source.url.clone(), None));
     }
-    let mut get = client()?.get(url.clone());
-    if !source.token.is_empty() {
-        get = get.bearer_auth(&source.token);
-    }
+    let get = source.authorize(client()?.get(source.with_key(url.clone())));
     let res = get.send().await?.error_for_status()?;
     let doc: Value = serde_json::from_slice(&body(res, 2_097_152).await?)?;
     let base = doc["servers"][0]["url"]
@@ -302,7 +411,7 @@ pub async fn fetch(source: &Source) -> Result<(Value, String)> {
                     .unwrap_or_default()
             )
         });
-    Ok((parse(&source.kind, &doc)?, base))
+    Ok((parse(&source.kind, &doc)?, base, declared_auth(&doc)))
 }
 
 impl Source {
@@ -315,11 +424,7 @@ impl Source {
         }
         if self.kind == "mcp" {
             let name = id.strip_prefix("tool:").context("Outil MCP attendu")?;
-            check_url(&self.url)?;
-            let mut config = StreamableHttpClientTransportConfig::with_uri(self.url.clone());
-            if !self.token.is_empty() {
-                config = config.auth_header(self.token.clone());
-            }
+            let config = self.mcp_config()?;
             let peer = ClientConfig::default()
                 .serve(StreamableHttpClientTransport::with_client(
                     client()?,
@@ -387,12 +492,9 @@ impl Source {
                 url.query_pairs_mut().append_pair(k, &text);
             }
         }
-        let mut req = client()?.request(method, url);
+        let mut req = self.authorize(client()?.request(method, self.with_key(url)));
         if !in_query && !rest.is_empty() {
             req = req.json(&Value::Object(rest));
-        }
-        if !self.token.is_empty() {
-            req = req.bearer_auth(&self.token)
         }
         let res = req.send().await?;
         let status = res.status();

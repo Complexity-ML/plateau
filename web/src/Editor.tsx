@@ -35,7 +35,7 @@ import { api, euro, type Palette, type SourceCard, type Catalog, type Project } 
 import { CanvasDoc, newId, useConnected, usePeers, useYMap, useYRecord, type BoundsLive, type CardLive, type RunEntry, type WireLive } from "./collab";
 import { payloadOf } from "./bindings";
 import { TypedEdgeView, type TypedEdge } from "./edges";
-import { FAMILY_COLOR, Icon } from "./icons";
+import { FAMILY_COLOR, Icon, operationIcon, serviceIcon } from "./icons";
 import { CardInspector, ZoneInspector } from "./Inspector";
 import { CardNodeView, ZoneNodeView, type CardNode, type ZoneNode } from "./nodes";
 import type { CardInstance } from "./types/generated/CardInstance";
@@ -664,11 +664,11 @@ function Canvas({
                 </div>}
                 {!palette && <p className="p-2 text-xs text-muted-foreground">Palette indisponible · actualisation automatique</p>}
                 {palette?.sources.map(source=><div className="mb-3" key={source.id}>
-                  <div className="px-2 pt-2 text-xs font-semibold">{source.name}</div>
+                  <div className="flex items-center gap-1.5 px-2 pt-2 text-xs font-semibold"><Icon name={serviceIcon(source.kind)} size={13}/>{source.name}</div>
                   {source.error && <p className="p-2 text-xs text-destructive">{source.error}</p>}
                   {source.cards.filter(c=>matches(c.label+" "+source.name)).slice(0,100).map(c=>
                     <Button key={c.config.capabilityId} disabled={!c.kind} variant="ghost" className="h-auto w-full justify-start px-2 py-2" onClick={()=>addCard(c.kind,c)} title={c.config.capabilityId}>
-                      <ServerIcon/><span className="min-w-0 text-left"><span className="block truncate">{c.label}</span>
+                      <span className="card-icon" style={{background:operationIcon(c.config.capabilityId,c.access).color}}><Icon name={operationIcon(c.config.capabilityId,c.access).icon} size={12} color="#fff"/></span><span className="min-w-0 text-left"><span className="block truncate">{c.label}</span>
                       <span className="block truncate text-[11px] font-normal text-muted-foreground">{c.kind==="source_event"&&!palette.inbound?"Événement · test manuel":c.mode}</span></span>
                     </Button>)}
                   {source.cards.length>100 && <div className="p-2 text-xs text-muted-foreground">100 résultats maximum. Affinez la recherche.</div>}

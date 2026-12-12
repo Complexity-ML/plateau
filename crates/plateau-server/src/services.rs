@@ -42,14 +42,17 @@ pub struct Connect {
     pub database: String,
     #[serde(default)]
     pub user: String,
+    /// Applications en ligne et serveurs MCP : comment envoyer la clé.
+    #[serde(default)]
+    pub auth: discovery::Auth,
 }
 
 fn bad(e: impl ToString) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, e.to_string())
 }
 
-async fn discover(source: &Source) -> ApiResult<(Value, String)> {
-    tokio::time::timeout(Duration::from_secs(30), discovery::fetch(source))
+async fn discover(source: &Source) -> ApiResult<(Value, String, Option<discovery::Auth>)> {
+    tokio::time::timeout(Duration::from_secs(30), discovery::fetch_full(source))
         .await
         .map_err(|_| bad("Le service ne répond pas (30 s)"))?
         .map_err(|e| bad(format!("Connexion impossible : {e}")))
@@ -75,25 +78,35 @@ async fn connect(
     };
     // Un mot de passe peut commencer ou finir par une espace : on le garde tel quel.
     let token = if database { body.token.clone() } else { body.token.trim().to_string() };
-    let source = Source {
+    let mut source = Source {
         id: String::new(),
         name: name.into(),
         kind: body.kind.clone(),
         url,
         token: token.clone(),
         base: String::new(),
+        auth: if database { Default::default() } else { body.auth.clone() },
     };
-    let (data, base) = discover(&source).await?;
+    // « auto » : le document est lu sans mode imposé, puis on garde celui qu'il déclare.
+    let auto = source.auth.mode == "auto";
+    if auto {
+        source.auth = Default::default();
+    }
+    source.auth.check().map_err(bad)?;
+    let (data, base, declared) = discover(&source).await?;
+    if auto {
+        source.auth = declared.unwrap_or_default();
+    }
     let secret = if token.is_empty() {
         None
     } else {
         Some(crate::secrets::seal(&token).map_err(bad)?)
     };
     let id = Uuid::new_v4();
-    let r = sqlx::query("INSERT INTO environments(id,name,kind,capabilities,revision,synced_at,owner_id,url,base_url,secret)
-        SELECT $1,$2,$3,$4,1,now(),$5,$6,$7,$8 WHERE (SELECT count(*) FROM environments WHERE owner_id=$5)<100")
+    let r = sqlx::query("INSERT INTO environments(id,name,kind,capabilities,revision,synced_at,owner_id,url,base_url,secret,auth)
+        SELECT $1,$2,$3,$4,1,now(),$5,$6,$7,$8,$9 WHERE (SELECT count(*) FROM environments WHERE owner_id=$5)<100")
         .bind(id).bind(name).bind(&body.kind).bind(sqlx::types::Json(&data)).bind(me.id)
-        .bind(&source.url).bind(&base).bind(secret)
+        .bind(&source.url).bind(&base).bind(secret).bind(sqlx::types::Json(&source.auth))
         .execute(&s.db).await?;
     if r.rows_affected() == 0 {
         return Err(ApiError(
@@ -102,7 +115,7 @@ async fn connect(
         ));
     }
     Ok(Json(
-        json!({"id": id, "total": data.as_array().map_or(0, Vec::len)}),
+        json!({"id": id, "total": data.as_array().map_or(0, Vec::len), "auth": source.auth}),
     ))
 }
 
@@ -129,7 +142,7 @@ async fn refresh(
         }
     };
     match discover(&source).await {
-        Ok((data, base)) => {
+        Ok((data, base, _)) => {
             sqlx::query("UPDATE environments SET capabilities=$2,base_url=$3,error=NULL,synced_at=now(),revision=revision+CASE WHEN capabilities<>$2 THEN 1 ELSE 0 END WHERE id=$1")
                 .bind(id).bind(sqlx::types::Json(data)).bind(base).execute(&s.db).await?;
             Ok(StatusCode::NO_CONTENT)
@@ -149,7 +162,7 @@ async fn refresh(
 /// ou configuré sur le serveur (PLATEAU_SOURCES_JSON).
 pub async fn source_of(db: &PgPool, id: Uuid) -> anyhow::Result<Option<Source>> {
     let Some(row) = sqlx::query(
-        "SELECT name,kind,url,base_url,secret,source_key FROM environments WHERE id=$1",
+        "SELECT name,kind,url,base_url,secret,source_key,auth FROM environments WHERE id=$1",
     )
     .bind(id)
     .fetch_optional(db)
@@ -176,5 +189,9 @@ pub async fn source_of(db: &PgPool, id: Uuid) -> anyhow::Result<Option<Source>> 
         url,
         token,
         base: row.get::<Option<String>, _>("base_url").unwrap_or_default(),
+        auth: row
+            .get::<Option<sqlx::types::Json<discovery::Auth>>, _>("auth")
+            .map(|j| j.0)
+            .unwrap_or_default(),
     }))
 }

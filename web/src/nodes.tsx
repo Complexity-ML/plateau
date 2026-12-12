@@ -3,7 +3,7 @@ import { Handle, NodeResizer, Position, type Node, type NodeProps } from "@xyflo
 import { SquareIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { euro, type Catalog } from "./api";
-import { FAMILY_COLOR, Icon } from "./icons";
+import { FAMILY_COLOR, Icon, operationIcon } from "./icons";
 import type { CardInstance } from "./types/generated/CardInstance";
 import type { CardKind } from "./types/generated/CardKind";
 import type { ZoneActivity } from "./zones";
@@ -75,14 +75,15 @@ const colorOf = (ports: Catalog["portTypes"], t: string) => ports.find((p) => p.
 
 export const CardNodeView = memo(({ data, selected }: NodeProps<CardNode>) => {
   const { card, kind, cost, portColor, live, bounds, onDecide } = data;
-  const fam = FAMILY_COLOR[kind.family] ?? "#5E6068";
+  const op = card.kind.startsWith("source_") && typeof card.config.capabilityId === "string" ? operationIcon(card.config.capabilityId, card.kind === "source_write" ? "write" : "read") : undefined;
+  const fam = op?.color ?? FAMILY_COLOR[kind.family] ?? "#5E6068";
   const rows = Math.max(kind.inputs.length, kind.outputs.length, 1);
   const status = live?.status;
   return (
     <div className={`card ${selected ? "selected" : ""} ${status ? "st-" + status : ""}`} style={{ minHeight: 64 + rows * 4 }}>
       <div className="card-head">
         <span className="card-icon" style={{ background: fam }}>
-          <Icon name={kind.icon} size={14} color="#fff" />
+          <Icon name={op?.icon ?? kind.icon} size={14} color="#fff" />
         </span>
         <div className="card-titles">
           <div className="card-title">{card.label}</div>

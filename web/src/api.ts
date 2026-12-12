@@ -67,7 +67,7 @@ const send = <T>(url: string, method: string, body?: unknown) =>
 
 export type Grant = { id:string; name:string; authorizedAt:string; lastUsedAt:string|null; expiresAt:string; canManage:boolean; canBounds:boolean; canEdit:boolean };
 export type Invitation={id:string;teamId:string;teamName:string;sender:string;email:string;role:Role;incoming:boolean;expiresAt:string};
-export type SourceCard={label:string;kind:string;type:string;mode:string;fields:string[]|null;config:{environmentId:string;capabilityId:string}};
+export type SourceCard={label:string;kind:string;type:string;mode:string;access?:string;fields:string[]|null;config:{environmentId:string;capabilityId:string}};
 export type Palette={builtins:string[];inbound:boolean;sources:{id:string;name:string;kind:string;error:string|null;cards:SourceCard[]}[]};
 export type Review={id:string;batch:number;cardId:string;runId:string;pending:boolean;decision:string|null;reason:string|null;recommendation?:{reason:string};evidence:{tier:string;size:number;remaining:number;mode:string;checks:{processed:number;errors:number}[]}};
 export const api = {

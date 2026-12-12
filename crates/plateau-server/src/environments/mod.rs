@@ -40,12 +40,12 @@ fn missing() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Environnement introuvable".into())
 }
 pub async fn registry(db: &PgPool, user: Uuid) -> Result<Value, sqlx::Error> {
-    let rows=sqlx::query("SELECT id,name,kind,url,secret IS NOT NULL AS has_key,owns_environment(e,$1) AS owned,source_key IS NOT NULL AS managed,revision,synced_at,error,jsonb_array_length(capabilities) AS total,
+    let rows=sqlx::query("SELECT id,name,kind,url,secret IS NOT NULL AS has_key,auth,owns_environment(e,$1) AS owned,source_key IS NOT NULL AS managed,revision,synced_at,error,jsonb_array_length(capabilities) AS total,
     ARRAY(SELECT project_id FROM project_environments JOIN projects p ON p.id=project_id WHERE environment_id=e.id AND p.archived_at IS NULL AND project_role(p,$1) IS NOT NULL) AS projects FROM environments e WHERE sees_environment(e,$1) ORDER BY name,id").bind(user)
         .fetch_all(db).await?;
     let data:Vec<_>=rows.iter().map(|r|json!({
         "id":r.get::<Uuid,_>("id"),"name":r.get::<String,_>("name"),"kind":r.get::<String,_>("kind"),
-        "owned":r.get::<bool,_>("owned"),"url":r.get::<Option<String>,_>("url"),"hasKey":r.get::<bool,_>("has_key"),"managed":r.get::<bool,_>("managed"),"revision":r.get::<i64,_>("revision"),
+        "owned":r.get::<bool,_>("owned"),"url":r.get::<Option<String>,_>("url"),"hasKey":r.get::<bool,_>("has_key"),"auth":r.get::<Option<Value>,_>("auth"),"managed":r.get::<bool,_>("managed"),"revision":r.get::<i64,_>("revision"),
         "syncedAt":r.get::<Option<chrono::DateTime<chrono::Utc>>,_>("synced_at"),
         "error":r.get::<Option<String>,_>("error"),"total":r.get::<i32,_>("total"),"projects":r.get::<Vec<Uuid>,_>("projects")
     })).collect();

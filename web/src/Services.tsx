@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Icon, operationIcon } from "./icons";
 import { ArrowLeftIcon, PlusIcon, UploadIcon, FileSpreadsheetIcon, BracesIcon, PlugIcon, RefreshCwIcon, KeyRoundIcon } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Project, type User } from "./api";
@@ -18,7 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 type Source = {
-  id:string; name:string; kind:string; owned:boolean; managed:boolean; total:number; url:string|null; hasKey:boolean;
+  id:string; name:string; kind:string; owned:boolean; managed:boolean; total:number; url:string|null; hasKey:boolean; auth?:{mode:string;name:string}|null;
   syncedAt:string|null; revision:number; error:string|null; projects:string[];
 };
 type Item = { id:string; name:string; kind:string; description?:string; state?:string; fields?:string[]; related?:string[]; access?:string };
@@ -127,22 +128,37 @@ function ImportForm({source,close,saved,local}:{local:boolean;source?:Source;clo
   </Card>;
 }
 
+const AUTH_LABEL:Record<string,string>={bearer:"jeton d’accès",header:"clé dans un en-tête",query:"clé dans l’adresse",basic:"identifiant et mot de passe"};
+const AUTH_HELP:Record<string,string>={
+  auto:"Plateau lit dans le document comment le service attend sa clé.",
+  bearer:"La clé est envoyée comme jeton d’accès (en-tête « Authorization: Bearer »). C’est le cas le plus courant.",
+  header:"La clé est envoyée dans un en-tête dont le service donne le nom dans sa documentation.",
+  query:"La clé est ajoutée à l’adresse de chaque appel, sous le nom donné par le service.",
+  basic:"Identifiant et mot de passe du compte, envoyés à chaque appel.",
+  none:"Le service ne demande aucune clé.",
+};
+
 function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
   const [kind,setKind]=useState("postgres");
   const [name,setName]=useState("");
   const [url,setUrl]=useState("");
   const [token,setToken]=useState("");
   const [db,setDb]=useState({host:"",port:"",database:"",user:""});
+  const [authMode,setAuthMode]=useState("auto");
+  const [authName,setAuthName]=useState("");
+  const [login,setLogin]=useState("");
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
   const isDb=kind==="postgres"||kind==="mysql";
-  const ready=name.trim()&&(isDb?db.host.trim()&&db.database.trim()&&db.user.trim():url.trim());
+  const ready=name.trim()&&(isDb?db.host.trim()&&db.database.trim()&&db.user.trim():url.trim()&&(!["header","query"].includes(authMode)||authName.trim())&&(authMode!=="basic"||login.trim()));
   async function save(){
     setBusy(true);setError("");
     try{
-      const body=isDb?{name,kind,token,host:db.host,port:db.port?Number(db.port):undefined,database:db.database,user:db.user}:{name,kind,url,token};
-      const data=await request<{id:string;total:number}>("services","POST",body);
-      toast.success(`« ${name} » connecté · ${data.total} opération${data.total>1?"s":""} trouvée${data.total>1?"s":""}`);
+      const secret=authMode==="none"?"":authMode==="basic"?login+":"+token:token;
+      const auth={mode:authMode==="none"?"":authMode,name:authName.trim()};
+      const body=isDb?{name,kind,token,host:db.host,port:db.port?Number(db.port):undefined,database:db.database,user:db.user}:{name,kind,url,token:secret,auth};
+      const data=await request<{id:string;total:number;auth?:{mode:string;name:string}}>("services","POST",body);
+      toast.success(`« ${name} » connecté · ${data.total} opération${data.total>1?"s":""} trouvée${data.total>1?"s":""}`+(authMode==="auto"&&data.auth?.mode?` · identification : ${AUTH_LABEL[data.auth.mode]??data.auth.mode}`:""));
       saved(data.id);
     }catch(e){setError(e instanceof Error?e.message:String(e));}
     finally{setBusy(false);}
@@ -157,7 +173,7 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
         <FieldGroup>
           <Field>
             <FieldLabel>Type</FieldLabel>
-            <Select value={kind} onValueChange={setKind}>
+            <Select value={kind} onValueChange={k=>{setKind(k);if(k==="mcp"&&authMode==="auto")setAuthMode("bearer");}}>
               <SelectTrigger className="w-full" aria-label="Type de service"><SelectValue/></SelectTrigger>
               <SelectContent>
                 <SelectItem value="postgres">Base de données PostgreSQL</SelectItem>
@@ -202,10 +218,33 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
             <FieldDescription>{kind==="mcp"?"Serveur MCP en HTTP (Streamable HTTP).":"Les appels partiront de l’adresse indiquée dans « servers » du document, sinon de son domaine."}</FieldDescription>
           </Field>
           <Field>
-            <FieldLabel htmlFor="svc-token">Clé d’accès (facultative)</FieldLabel>
-            <Input id="svc-token" type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} placeholder="Jeton envoyé en « Authorization: Bearer »" />
-            <FieldDescription>Chiffrée sur le serveur, jamais réaffichée.</FieldDescription>
+            <FieldLabel>Identification</FieldLabel>
+            <Select value={authMode} onValueChange={setAuthMode}>
+              <SelectTrigger className="w-full" aria-label="Identification"><SelectValue/></SelectTrigger>
+              <SelectContent>
+                {kind==="openapi" && <SelectItem value="auto">Automatique (lue dans le document)</SelectItem>}
+                <SelectItem value="bearer">Jeton d’accès</SelectItem>
+                <SelectItem value="header">Clé dans un en-tête nommé</SelectItem>
+                <SelectItem value="query">Clé dans l’adresse</SelectItem>
+                <SelectItem value="basic">Identifiant et mot de passe</SelectItem>
+                <SelectItem value="none">Aucune (service public)</SelectItem>
+              </SelectContent>
+            </Select>
+            <FieldDescription>{AUTH_HELP[authMode]}</FieldDescription>
           </Field>
+          {(authMode==="header"||authMode==="query") && <Field>
+            <FieldLabel htmlFor="svc-auth-name">{authMode==="header"?"Nom de l’en-tête":"Nom du paramètre"}</FieldLabel>
+            <Input id="svc-auth-name" value={authName} onChange={e=>setAuthName(e.target.value)} required placeholder={authMode==="header"?"Ex. X-API-Key":"Ex. api_key"} />
+          </Field>}
+          {authMode==="basic" && <Field>
+            <FieldLabel htmlFor="svc-login">Identifiant</FieldLabel>
+            <Input id="svc-login" autoComplete="off" value={login} onChange={e=>setLogin(e.target.value)} required />
+          </Field>}
+          {authMode!=="none" && <Field>
+            <FieldLabel htmlFor="svc-token">{authMode==="basic"?"Mot de passe":authMode==="auto"?"Clé (facultative)":"Clé"}</FieldLabel>
+            <Input id="svc-token" type="password" autoComplete="new-password" value={token} onChange={e=>setToken(e.target.value)} />
+            <FieldDescription>Chiffrée sur le serveur, jamais réaffichée.</FieldDescription>
+          </Field>}
           </>}
           {error && <FieldError>{error}</FieldError>}
         </FieldGroup>
@@ -309,7 +348,7 @@ export function Services({user,projectId,onLogout}:{user:User;projectId?:string;
             <CardTitle>{current.name}</CardTitle>
             <CardDescription className="grid gap-1">
               <span>{current.url||current.managed?"Connecté":"Description seule (pas d’appel possible)"} · mis à jour {current.syncedAt ? new Date(current.syncedAt).toLocaleString("fr-FR"):"jamais"}</span>
-              {current.url && <span className="flex flex-wrap items-center gap-2 break-all"><code className="text-xs">{current.url}</code>{current.hasKey && <Badge variant="outline"><KeyRoundIcon/> Clé enregistrée</Badge>}</span>}
+              {current.url && <span className="flex flex-wrap items-center gap-2 break-all"><code className="text-xs">{current.url}</code>{current.hasKey && <Badge variant="outline"><KeyRoundIcon/> Clé enregistrée{current.auth?.mode&&AUTH_LABEL[current.auth.mode]?" · "+AUTH_LABEL[current.auth.mode]:""}</Badge>}</span>}
             </CardDescription>
             <CardAction><Badge variant="secondary">{label(current.kind)} · v{current.revision}</Badge></CardAction>
           </CardHeader>
@@ -339,6 +378,7 @@ export function Services({user,projectId,onLogout}:{user:User;projectId?:string;
               {visible.slice(0,limit).map(i=><Collapsible key={i.id} className="px-3 py-2 text-sm">
                 <CollapsibleTrigger className="flex w-full items-center gap-3 text-left">
                   <Badge variant="outline" className="w-24 justify-center">{label(i.kind)}</Badge>
+                  {i.kind==="action" && <span className="card-icon" style={{background:operationIcon(i.id,i.access).color}}><Icon name={operationIcon(i.id,i.access).icon} size={12} color="#fff"/></span>}
                   <span className="font-medium">{i.name}</span>
                   {i.kind==="action" && (i.access==="read"
                     ? <Badge variant="secondary" className="ml-auto">Lecture</Badge>

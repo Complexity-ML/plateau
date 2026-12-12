@@ -1,6 +1,12 @@
 import type { CanvasDoc, WireLive } from "./collab";
 import type { CardInstance } from "./types/generated/CardInstance";
-import { payloadOf } from "./demo";
+
+/** Données d'essai envoyées par un déclencheur quand on clique sur « Exécuter ». */
+export function payloadOf(card: CardInstance): unknown {
+  const raw = card.config.payload;
+  if (typeof raw === "string" && raw.trim()) return JSON.parse(raw);
+  return {};
+}
 
 // Le sélecteur propose les chemins observés, jamais une valeur figée.
 export function suggestions(cd: CanvasDoc, card: CardInstance) {
@@ -21,7 +27,7 @@ export function suggestions(cd: CanvasDoc, card: CardInstance) {
     seen.add(id);
     const c = cd.cards.get(id);
     if (!c) return;
-    if (["form","webhook","schedule","inbound_email"].includes(c.kind)) {
+    if (["manual","source_event"].includes(c.kind)) {
       let example: unknown;
       try { example = payloadOf(c); } catch { /* JSON en cours de saisie */ }
       visit("event", example);
@@ -39,7 +45,7 @@ export function suggestions(cd: CanvasDoc, card: CardInstance) {
       for(const field of trace?.fields ?? []) {
         if(paths.size >= 160) break;
         if(id === card.id) visit("input."+field,undefined);
-        if(source && ["form","webhook","inbound_email","schedule"].includes(source.kind) && !source.config.input_path) visit("event."+field,undefined);
+        if(source && ["manual","source_event"].includes(source.kind) && !source.config.input_path) visit("event."+field,undefined);
         visit(base+"."+field,undefined,label+"."+field);
       }
       scan(w.source);

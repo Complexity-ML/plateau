@@ -26,7 +26,7 @@ fn binding(item: &Value, callable: bool) -> (&'static str, &'static str) {
         _ => ("", "Description seule"),
     }
 }
-pub fn builtins(id: Option<Uuid>, beta: bool) -> Vec<&'static str> {
+pub fn builtins(beta: bool) -> Vec<&'static str> {
     let mut ids = vec![
         "manual",
         "map_fields",
@@ -36,13 +36,6 @@ pub fn builtins(id: Option<Uuid>, beta: bool) -> Vec<&'static str> {
     ];
     if beta {
         ids.extend(["bounds", "verify"])
-    }
-    if id.is_some_and(|p| std::env::var("PLATEAU_LLM_PROJECT").ok() == Some(p.to_string()))
-        && ["PLATEAU_LLM_URL", "PLATEAU_LLM_MODEL"]
-            .iter()
-            .all(|k| std::env::var(k).is_ok_and(|v| !v.is_empty()))
-    {
-        ids.push("agent")
     }
     ids
 }
@@ -71,7 +64,7 @@ pub async fn for_project(db: &PgPool, project: Uuid) -> Result<Value> {
         entries.push(json!({"id":id,"name":row.get::<String,_>("name"),"kind":row.get::<String,_>("kind"),"cards":cards,"error":error}));
     }
     Ok(
-        json!({"sources":entries,"builtins":builtins(Some(project),beta),"inbound":std::env::var("PLATEAU_INBOUND_TOKEN").is_ok_and(|v|!v.is_empty())}),
+        json!({"sources":entries,"builtins":builtins(beta),"inbound":std::env::var("PLATEAU_INBOUND_TOKEN").is_ok_and(|v|!v.is_empty())}),
     )
 }
 pub async fn resolve(

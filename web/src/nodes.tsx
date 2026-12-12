@@ -86,12 +86,10 @@ export const CardNodeView = memo(({ data, selected }: NodeProps<CardNode>) => {
         </span>
         <div className="card-titles">
           <div className="card-title">{card.label}</div>
-          <div className="card-kind">{["postgres","storage","queue"].includes(kind.id)?"Stockage interne":kind.label}{["code_python","code_typescript","cloud_inventory","container","http_api"].includes(kind.id) && " · simulé"}{card.config.receive === true ? " · réception activée" : ""}
-            {card.kind === "agent" && (card.config.mode === "llm" ? (card.config.lookup_card ? " · 1 outil" : " · modèle") : " · démo")}
-          </div>
+          <div className="card-kind">{kind.label}{card.config.receive === true ? " · réception activée" : ""}</div>
         </div>
         {kind.writes_externally && (
-          <span className="lock" title="Action simulée">
+          <span className="lock" title="Écrit vers l’extérieur : validation humaine">
             <Icon name="lock" size={11} />
           </span>
         )}

@@ -27,8 +27,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/projects/{id}/runs", axum::routing::post(start_run))
         .route("/api/projects/{id}/runs/{run}/decision", axum::routing::post(decide))
         .route("/api/projects/{id}/stop", axum::routing::post(stop_runs))
-        .route("/api/projects/{id}/sandbox", get(sandbox))
-        .route("/api/projects/{id}/sandbox/reset", axum::routing::post(reset_sandbox))
         .route("/api/projects/{id}/bounds/{card}/reset", axum::routing::post(reset_bounds))
         .route("/api/projects/{id}/proposals/{proposal}/decision", axum::routing::post(decide_proposal))
         .route("/api/projects/{id}/reviews",get(crate::quality::reviews))
@@ -201,12 +199,8 @@ pub async fn check_run(s: &AppState, id: Uuid, trigger: &str, payload: &serde_js
     for card in plan.steps.iter().filter(|c|c.kind.starts_with("source_")){
         crate::environments::palette::resolve(&s.db,id,card).await.map_err(|e|ApiError(StatusCode::BAD_REQUEST,e.to_string()))?;
     }
-    for agent in plan.steps.iter().filter(|c| c.kind == "agent") {
-        if let Some(table) = agent.config.get("lookup_card").and_then(|v|v.as_str()).filter(|v| !v.is_empty()) {
-            if !canvas.cards.iter().any(|c| c.id == table && c.kind == "postgres") {
-                return Err(ApiError(StatusCode::BAD_REQUEST,"Table de consultation absente du projet".into()));
-            }
-        }
+    if let Some(old) = plan.steps.iter().find(|c| plateau_core::catalog::find(&c.kind).is_none()) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, format!("La carte « {} » n'existe plus dans Plateau. Supprimez-la ou remplacez-la par une carte de service.", old.label)));
     }
     if engine::uses_beta(&plan) && !project.beta_bounded {
         return Err(ApiError(
@@ -228,7 +222,7 @@ pub(crate) async fn launch(s: &AppState, id: Uuid, trigger: &str, payload: serde
     }
     let (_, canvas, plan) = check_run(s, id, trigger, &payload).await?;
     if external && !plan.card(trigger).is_some_and(|c| {
-        matches!(c.kind.as_str(), "form" | "webhook" | "inbound_email" | "source_event") && c.config.get("receive").and_then(|v| v.as_bool()) == Some(true)
+        c.kind == "source_event" && c.config.get("receive").and_then(|v| v.as_bool()) == Some(true)
     }) {
         return Err(ApiError(StatusCode::FORBIDDEN, "Réception inactive pour cette carte".into()));
     }
@@ -322,18 +316,6 @@ async fn stop_runs(State(s): State<AppState>, Path(id): Path<Uuid>, body: Option
         }
     }
     Ok(Json(json!({ "stopped": stopped })))
-}
-
-async fn sandbox(State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<serde_json::Value>> {
-    require_project(&s, id).await?;
-    engine::cards::seed_sandbox(&s.db, id).await?;
-    Ok(Json(engine::cards::sandbox_summary(&s.db, id).await?))
-}
-
-async fn reset_sandbox(State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<serde_json::Value>> {
-    require_project(&s, id).await?;
-    engine::cards::reset_sandbox(&s.db, id).await?;
-    Ok(Json(engine::cards::sandbox_summary(&s.db, id).await?))
 }
 
 async fn reset_bounds(State(s): State<AppState>, Path((id, card)): Path<(Uuid, String)>) -> ApiResult<StatusCode> {

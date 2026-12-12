@@ -8,9 +8,7 @@ import {
   FolderKanbanIcon,
   MoreHorizontalIcon,
   PencilIcon,
-  PlayIcon,
   PlusIcon,
-  SparklesIcon,
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -95,15 +93,13 @@ export function ProjectsPage({ user, onLogout }: { user: User; onLogout: () => v
   const inSpace = (p: Project) => p.visibility !== "demo" && p.teamId === (team?.id ?? null);
   const projects = useMemo(() => data?.projects.filter(inSpace) ?? [], [data, space]); // eslint-disable-line react-hooks/exhaustive-deps
   const archived = data?.archived.filter(inSpace) ?? [];
-  const demo = data?.projects.find((p) => p.visibility === "demo");
   const state = useMemo(() => new Map(data?.board.projects.map((s) => [s.id, s]) ?? []), [data]);
   const canCreate = !team || team.role !== "reader";
   const open = (p: Project) => (location.hash = `#/p/${p.id}`);
   const destinations = data?.teams.filter((t) => t.id !== space && manages(t.role)) ?? [];
 
-  // La démo est partagée par tous : elle ne compte pas dans vos chiffres.
-  const mine = data?.board.projects.filter((s) => s.id !== demo?.id) ?? [];
-  const recent = data?.board.recentRuns.filter((r) => r.projectId !== demo?.id) ?? [];
+  const mine = data?.board.projects ?? [];
+  const recent = data?.board.recentRuns ?? [];
   const running = mine.reduce((n, s) => n + s.running, 0);
   const pending = mine.reduce((n, s) => n + s.pendingProposals, 0);
   const failing = mine.filter((s) => s.lastRun && ["error", "incident"].includes(s.lastRun.status)).length;
@@ -172,19 +168,13 @@ export function ProjectsPage({ user, onLogout }: { user: User; onLogout: () => v
                 </EmptyMedia>
                 <EmptyTitle>{team ? "Aucun projet dans cette équipe" : "Vous n'avez pas encore de projet"}</EmptyTitle>
                 <EmptyDescription>
-                  Un projet est un canevas où vous reliez vos services cloud, vos workflows et vos agents. Créez-en un vide, ou partez de la démo
-                  pour voir un exemple complet.
+                  Un projet est un canevas où vous reliez vos services cloud, vos workflows et vos agents. Créez-en un pour commencer.
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent className="flex-row justify-center gap-2">
                 {canCreate && (
                   <Button onClick={() => setCreating(true)}>
                     <PlusIcon /> Créer un projet
-                  </Button>
-                )}
-                {demo && (
-                  <Button variant="outline" onClick={() => open(demo)}>
-                    <SparklesIcon /> Ouvrir la démo
                   </Button>
                 )}
               </EmptyContent>
@@ -350,30 +340,6 @@ export function ProjectsPage({ user, onLogout }: { user: User; onLogout: () => v
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              Projet de démonstration <Badge variant="outline">Lecture seule</Badge>
-            </CardTitle>
-            <CardDescription>
-              Un exemple complet à explorer : tri des tickets de support avec un agent, une condition et une validation humaine.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-2">
-            {demo ? (
-              <>
-                <Button variant="outline" onClick={() => open(demo)}>
-                  <PlayIcon /> Ouvrir la démo
-                </Button>
-                <Button variant="ghost" onClick={() => act(async () => open(await api.copy(demo.id)))}>
-                  <CopyIcon /> Copier dans mes projets
-                </Button>
-              </>
-            ) : (
-              <p className="text-sm text-muted-foreground">Aucune démo sur cette instance.</p>
-            )}
-          </CardContent>
-        </Card>
       </div>
 
       <CreateDialog

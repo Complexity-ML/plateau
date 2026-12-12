@@ -3,4 +3,4 @@
 /**
  * Une zone qui regroupe des cartes. Map Yjs `zones`.
  */
-export type Zone = { id: string, label: string, x: number, y: number, width: number, height: number, color: string, paused?: boolean, listenTo?: string, entryCard?: string, eventRule?: string, mission?: string, monthlyAlert?: number, };
+export type Zone = { id: string, label: string, x: number, y: number, width: number, height: number, color: string, paused?: boolean, listenTo?: string, entryCard?: string, eventRule?: string, monthlyAlert?: number, };

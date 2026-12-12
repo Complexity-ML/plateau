@@ -11,12 +11,10 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { api, euro, type Palette, type Review, type Catalog, type SandboxSummary } from "./api";
+import { api, euro, type Palette, type Review, type Catalog } from "./api";
 import type { BoundsLive, CanvasDoc, CardLive, RunEntry } from "./collab";
 import { suggestions } from "./bindings";
-import { DEFAULT_PAYLOAD } from "./demo";
 import { STATUS_LABEL } from "./nodes";
 import { FAMILY_COLOR, Icon } from "./icons";
 import type { CardInstance } from "./types/generated/CardInstance";
@@ -143,7 +141,6 @@ function InsertData({ label, items, onPick, onReset }: { label: string; items: [
   );
 }
 
-const STATE_LABEL: Record<string, string> = { active: "Actives", tagged: "Taguées", stopped: "Arrêtées", deleted: "Supprimées" };
 const EVENT_LABEL: Record<string, string> = {
   success: "Séquence réussie",
   promoted: "Palier supérieur",
@@ -152,41 +149,6 @@ const EVENT_LABEL: Record<string, string> = {
   human_required: "Validation humaine requise",
   human_approved: "Validé par un humain",
 };
-
-/** Bac à sable des blocs cloud : l'inventaire simulé sur lequel agissent les commandes. */
-function Sandbox({ projectId, live, onError }: { projectId: string; live?: CardLive; onError: (e: unknown) => void }) {
-  const [sum, setSum] = useState<SandboxSummary | null>(null);
-  useEffect(() => {
-    api.sandbox(projectId).then(setSum).catch(onError);
-  }, [projectId, live?.at, onError]);
-  return (
-    <>
-      <Heading>Bac à sable cloud</Heading>
-      <Note>Ressources simulées : les commandes ne touchent aucun vrai compte cloud pendant la bêta.</Note>
-      {sum && (
-        <Table>
-          <TableBody>
-            {Object.entries(sum.byState).map(([k, v]) => (
-              <TableRow key={k}>
-                <TableCell>{STATE_LABEL[k] ?? k}</TableCell>
-                <TableCell className="text-right font-mono">{v.count}</TableCell>
-                <TableCell className="text-right font-mono">{euro(v.monthlyEur)}/mois</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-      {sum && sum.inUseHit > 0 && (
-        <Alert variant="destructive">
-          <AlertDescription>{sum.inUseHit} ressource(s) encore utilisée(s) ont été touchées.</AlertDescription>
-        </Alert>
-      )}
-      <Button variant="outline" onClick={() => api.resetSandbox(projectId).then(setSum).catch(onError)}>
-        <RotateCcwIcon /> Réinitialiser le bac à sable
-      </Button>
-    </>
-  );
-}
 
 const RUN_TONE: Record<string, string> = {
   ok: "border-emerald-300 dark:border-emerald-900",
@@ -245,12 +207,11 @@ export function CardInspector({
   onError: (e: unknown) => void;
 }) {
   const kind = catalog.cards.find((c) => c.id === card.kind);
-  if (!kind) return <Panel>Type de carte inconnu : {card.kind}</Panel>;
+  if (!kind) return <Panel><Note warn>Cette carte n’existe plus dans Plateau. Supprimez-la du projet.</Note></Panel>;
   const source=palette?.sources.find(s=>s.id===card.config.environmentId);
   const capability=source?.cards.find(c=>c.config.capabilityId===card.config.capabilityId);
   const paths = suggestions(cd, card);
   const patch = (key: string, value: unknown) => cd.patchCard(card.id, { config: { ...card.config, [key]: value } });
-  const demo = card.kind === "agent" && card.config.mode !== "llm";
   const color = (t: string) => catalog.portTypes.find((p) => p.id === t);
   return (
     <Panel>
@@ -270,12 +231,11 @@ export function CardInspector({
           </div>
         </div>
       </div>
-      <Note>{card.kind==="postgres"?"Les données restent dans le stockage interne du projet.":kind.description}</Note>
+      <Note>{kind.description}</Note>
       {card.kind.startsWith("source_") && (capability?.kind===card.kind ?
         <Note>{source?.name} · {capability.mode} {capability.fields?.join(", ")}</Note> :
         <Note warn>Source ou opération indisponible. Vérifiez les associations du projet.</Note>)}
       {card.kind==="bounds" && <BatchReviews project={projectId} card={card.id}/>}
-      {kind.writes_externally && <Note warn>Action simulée. Ajoutez une carte Validation humaine pour demander un accord.</Note>}
 
       <Heading>Coût estimé</Heading>
       <div className="font-mono text-base font-bold text-amber-700 dark:text-amber-400">{cost === undefined ? "…" : `≈ ${euro(cost)}/mois`}</div>
@@ -298,10 +258,9 @@ export function CardInspector({
 
       {kind.config.length > 0 && <Heading>Réglages</Heading>}
       {kind.config.map((f) => {
-        if (demo && !["mode", "input_path"].includes(f.key)) return null;
         const value = card.config[f.key] ?? f.default;
         const path = f.key === "input_path";
-        const dynamic = ["to", "channel", "subject", "body", "duration", "route", "filter", "size", "gb", "notice", "context"].includes(f.key);
+        const dynamic = ["duration", "notice"].includes(f.key);
         const typed = f.kind.type === "select" || f.kind.type === "number";
         const bound = typeof value === "string" && value.startsWith("{{");
         const id = `cfg-${card.id}-${f.key}`;
@@ -341,25 +300,7 @@ export function CardInspector({
           </UiField>
         );
       })}
-      {kind.id === "agent" && !demo && (
-        <>
-          <UiField className="gap-1.5">
-            <FieldLabel>Outil de recherche en lecture seule</FieldLabel>
-            <Choice
-              label="Outil de recherche en lecture seule"
-              value={String(card.config.lookup_card ?? "")}
-              onChange={(v) => patch("lookup_card", v)}
-              none="Aucun accès"
-              options={[...cd.cards.values()].filter((c) => c.kind === "postgres").map((c) => ({ value: c.id, label: c.label }))}
-            />
-          </UiField>
-          <Note>
-            Le modèle configuré sur le serveur reçoit les données de l’entrée et les lignes consultées. Utilisez des données de test sur une instance
-            partagée.
-          </Note>
-        </>
-      )}
-      {["form", "webhook", "inbound_email", "source_event"].includes(kind.id) && (
+      {kind.id === "source_event" && (
         <>
           <Heading>Réception serveur à serveur</Heading>
           {!palette?.inbound && <Note warn>Réception désactivée sur cette instance. Test manuel uniquement.</Note>}
@@ -368,17 +309,6 @@ export function CardInspector({
           {location.protocol !== "https:" && <Note warn>Utilisez HTTPS avant toute transmission hors de la machine locale.</Note>}
         </>
       )}
-      {["code_python", "code_typescript", "container", "http_api", "storage", "schedule", "loop", "queue"].includes(kind.id) && (
-        <Note warn>
-          Simulation ·{" "}
-          {kind.id === "schedule"
-            ? "déclenchement manuel uniquement"
-            : ["loop", "queue"].includes(kind.id)
-              ? "lot transmis en une fois"
-              : "aucun service externe exécuté"}
-        </Note>
-      )}
-
       {kind.family === "trigger" && (
         <>
           <Heading>Données d'essai (JSON)</Heading>
@@ -387,7 +317,7 @@ export function CardInspector({
             rows={5}
             spellCheck={false}
             aria-label="Données d'essai"
-            value={typeof card.config.payload === "string" ? card.config.payload : JSON.stringify(DEFAULT_PAYLOAD[card.kind] ?? {}, null, 2)}
+            value={typeof card.config.payload === "string" ? card.config.payload : "{}"}
             onChange={(e) => cd.patchCard(card.id, { config: { ...card.config, payload: e.target.value } })}
           />
           <Button onClick={() => onRun(card.id)}>
@@ -426,8 +356,6 @@ export function CardInspector({
           </Button>
         </>
       )}
-
-      {["cloud_inventory", "cloud_commands", "verify"].includes(kind.id) && <Sandbox projectId={projectId} live={live} onError={onError} />}
 
       <Heading>Dernière exécution</Heading>
       {live ? (
@@ -546,7 +474,7 @@ export function ZoneInspector({
             />
           </UiField>
           {!entries.length && (
-            <Note>Placez dans cette zone une carte avec une entrée Événement libre, par exemple un agent ou une sélection de champs.</Note>
+            <Note>Placez dans cette zone une carte avec une entrée Événement libre, par exemple une sélection de champs.</Note>
           )}
           <UiField className="gap-1.5">
             <FieldLabel htmlFor={`rule-${zone.id}`}>Filtre sur la demande initiale</FieldLabel>
@@ -557,18 +485,6 @@ export function ZoneInspector({
           </UiField>
         </>
       )}
-      <Heading>Agents de la zone</Heading>
-      <UiField className="gap-1.5">
-        <FieldLabel htmlFor={`mission-${zone.id}`}>Mission commune</FieldLabel>
-        <Textarea
-          id={`mission-${zone.id}`}
-          rows={3}
-          value={zone.mission ?? ""}
-          placeholder="Ex. Répondre en français et citer la commande."
-          onChange={(e) => patch({ mission: e.target.value })}
-        />
-        <FieldDescription className="text-xs">Cette mission complète les consignes des agents en mode modèle.</FieldDescription>
-      </UiField>
       <Heading>Suivi des coûts</Heading>
       <UiField className="gap-1.5">
         <FieldLabel htmlFor={`alert-${zone.id}`}>Alerte mensuelle estimée (€)</FieldLabel>

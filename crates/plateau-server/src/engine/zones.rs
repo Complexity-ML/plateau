@@ -93,31 +93,7 @@ pub fn build(canvas: &Canvas, trigger: &str, payload: &Value) -> Result<Plan, St
             .wires
             .retain(|w| !suspended.contains(&w.source) && !suspended.contains(&w.target));
     }
-    let mut plan = build_plan(&graph)?;
-    for step in &mut plan.steps {
-        if step.kind != "agent" {
-            continue;
-        }
-        let zone = canvas
-            .zones
-            .iter()
-            .find(|z| Some(&z.id) == step.zone_id.as_ref());
-        if let Some(mission) = zone
-            .and_then(|z| z.mission.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let prompt = step.config.get("prompt").and_then(Value::as_str).unwrap_or(
-                "Résume la demande et propose une réponse. Renvoie les champs resume et reponse.",
-            );
-            step.config.insert(
-                "prompt".into(),
-                Value::String(format!(
-                    "Mission de la zone : {mission}\nMission de la carte : {prompt}"
-                )),
-            );
-        }
-    }
+    let plan = build_plan(&graph)?;
     Ok(plan)
 }
 
@@ -127,10 +103,10 @@ mod tests {
     use serde_json::json;
     fn example() -> Canvas {
         serde_json::from_value(json!({
-            "cards":[{"id":"f","kind":"form","label":"Form","x":0,"y":0},
-                {"id":"a","kind":"agent","label":"Agent","zoneId":"z","x":5,"y":0}],
+            "cards":[{"id":"f","kind":"manual","label":"Départ","x":0,"y":0},
+                {"id":"a","kind":"wait","label":"Attente","zoneId":"z","x":5,"y":0}],
             "zones":[{"id":"z","label":"SAV","x":0,"y":0,"width":200,"height":200,"color":"white",
-                "listenTo":"f","entryCard":"a","mission":"Retours","eventRule":"input.total >= 50"}],
+                "listenTo":"f","entryCard":"a","eventRule":"input.total >= 50"}],
             "wires":[]
         })).unwrap()
     }
@@ -140,10 +116,6 @@ mod tests {
         let data = json!({"total":65});
         let p = build(&c, "f", &data).unwrap();
         assert_eq!(p.steps.len(), 2);
-        assert!(p.steps[1].config["prompt"]
-            .as_str()
-            .unwrap()
-            .contains("Retours"));
         assert!(c.wires.is_empty());
         assert_eq!(build(&c, "f", &json!({"total":15})).unwrap().steps.len(), 1);
         c.zones[0].paused = Some(true);

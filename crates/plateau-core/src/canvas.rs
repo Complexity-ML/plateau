@@ -62,9 +62,6 @@ pub struct Zone {
     pub event_rule: Option<String>,
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mission: Option<String>,
-    #[ts(optional)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monthly_alert: Option<f64>,
 }
 

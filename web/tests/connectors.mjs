@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import {signup} from "./session.mjs";
 const address="127.0.0.1:38086", origin="http://"+address;
 const server=spawn("target/debug/plateau-server",[],{stdio:"inherit",env:{
-  TEMPORAL_ADDRESS:"127.0.0.1:37233",PLATEAU_ADDR:address,PLATEAU_PUBLIC_URL:origin,
-  DATABASE_URL:"postgres://plateau:plateau@127.0.0.1:35433/plateau"}});
+  TEMPORAL_ADDRESS:process.env.TEMPORAL_ADDRESS??"127.0.0.1:37233",PLATEAU_ADDR:address,PLATEAU_PUBLIC_URL:origin,
+  DATABASE_URL:process.env.DATABASE_URL??"postgres://plateau:plateau@127.0.0.1:35433/plateau"}});
 const headers={"content-type":"application/json"};
 const grants=origin+"/api/connectors";
 let token,session,seq=0;

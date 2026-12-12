@@ -177,7 +177,7 @@ pub fn apply(
         } = change;
         let (idx,allowed)=match collection{
    Collection::Cards=>(0,"kind label x y zoneId config"),
-   Collection::Zones=>(1,"label x y width height color paused listenTo entryCard eventRule mission monthlyAlert"),
+   Collection::Zones=>(1,"label x y width height color paused listenTo entryCard eventRule monthlyAlert"),
    Collection::Wires=>(2,"source sourcePort target targetPort"),
   };
         if id.trim().is_empty() || id.len() > 160 || !touched.insert((idx, id.clone())) {
@@ -186,7 +186,7 @@ pub fn apply(
         let protected = |r: &Value| {
             matches!(
                 r["kind"].as_str(),
-                Some("bounds" | "verify" | "cloud_commands")
+                Some("bounds" | "verify")
             )
         };
         if !can_bounds && idx == 2 {

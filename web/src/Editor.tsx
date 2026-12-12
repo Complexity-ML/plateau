@@ -33,12 +33,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ThemeToggle } from "@/components/theme-toggle";
 import { api, euro, type Palette, type SourceCard, type Catalog, type Project } from "./api";
 import { CanvasDoc, newId, useConnected, usePeers, useYMap, useYRecord, type BoundsLive, type CardLive, type RunEntry, type WireLive } from "./collab";
-import { payloadOf } from "./demo";
+import { payloadOf } from "./bindings";
 import { TypedEdgeView, type TypedEdge } from "./edges";
 import { FAMILY_COLOR, Icon } from "./icons";
 import { CardInspector, ZoneInspector } from "./Inspector";
 import { CardNodeView, ZoneNodeView, type CardNode, type ZoneNode } from "./nodes";
 import type { CardInstance } from "./types/generated/CardInstance";
+import type { CardKind } from "./types/generated/CardKind";
+import type { Wire } from "./types/generated/Wire";
 import type { CostEstimate } from "./types/generated/CostEstimate";
 import type { WireCheck } from "./types/generated/WireCheck";
 import { groupColumns, subscriptions, zoneActivity } from "./zones";
@@ -50,6 +52,24 @@ const ZONES_LEVEL_ZOOM = 0.4;
 const PACKET_MS = 2600;
 
 const nodeTypes = { card: CardNodeView, zone: ZoneNodeView };
+
+/** Carte d'un type retiré de Plateau : affichée telle quelle pour pouvoir la supprimer. */
+function removedKind(id: string, wires: Wire[]): CardKind {
+  const ports = (list: string[]) => [...new Set(list)].map((p) => ({ id: p, label: p, port_type: "event" as const }));
+  return {
+    id: "removed",
+    family: "logic",
+    label: "Carte retirée · à supprimer",
+    description: "Ce type de carte n’existe plus dans Plateau.",
+    icon: "flow",
+    inputs: ports(wires.filter((w) => w.target === id).map((w) => w.targetPort)),
+    outputs: ports(wires.filter((w) => w.source === id).map((w) => w.sourcePort)),
+    config: [],
+    cost: { base_monthly_eur: 0, per_1k_runs_eur: 0, per_gb_month_eur: 0 },
+    writes_externally: false,
+    beta: false,
+  };
+}
 const edgeTypes = { typed: TypedEdgeView };
 
 type AnyNode = CardNode | ZoneNode;
@@ -254,8 +274,7 @@ function Canvas({
         },
       }));
       const cardNodes: CardNode[] = cards.flatMap((c) => {
-        const kind = kindOf(c.kind);
-        if (!kind) return [];
+        const kind = kindOf(c.kind) ?? removedKind(c.id, [...cd.wires.values()]);
         return [
           {
             id: c.id,
@@ -276,7 +295,7 @@ function Canvas({
       });
       return [...zoneNodes, ...cardNodes].map(keep);
     });
-  }, [cards, zones, level, cost, activity, kindOf, catalog, onZoneResize, live, decide, stop, readonly]);
+  }, [cd, cards, zones, level, cost, activity, kindOf, catalog, onZoneResize, live, decide, stop, readonly]);
 
   // ---- Fils : au niveau Zones, les fils entre zones se fondent en un faisceau.
   const [selectedEdges, setSelectedEdges] = useState<Set<string>>(new Set());
@@ -465,7 +484,7 @@ function Canvas({
     const p = viewCenter();
     const jitter = () => Math.round((Math.random() - 0.5) * 80);
     const id = newId("c");
-    const card: CardInstance = { id, kind: kindId, label: source?.label ?? kind.label, x: p.x - 100 + jitter() + (cd.cards.size % 5) * 40, y: p.y - 35 + jitter() + (cd.cards.size % 5) * 110, config: source?.config ?? (kindId === "agent" ? {mode:"llm"} : {}) };
+    const card: CardInstance = { id, kind: kindId, label: source?.label ?? kind.label, x: p.x - 100 + jitter() + (cd.cards.size % 5) * 40, y: p.y - 35 + jitter() + (cd.cards.size % 5) * 110, config: source?.config ?? {} };
     const zone = Array.from(cd.zones.values()).find((z) => p.x >= z.x && p.x <= z.x + z.width && p.y >= z.y && p.y <= z.y + z.height);
     if (zone) card.zoneId = zone.id;
     cd.cards.set(id, card);

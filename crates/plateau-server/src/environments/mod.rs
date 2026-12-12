@@ -168,12 +168,6 @@ pub async fn unlink(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// Le modèle reçoit uniquement des descriptions de capacités des sources rattachées, sur demande.
-pub async fn context(db: &PgPool, project: Uuid) -> Result<Value, sqlx::Error> {
-    let rows=sqlx::query("SELECT e.name, c.item->>'name' AS label,c.item->>'kind' AS kind FROM project_environments p JOIN environments e ON e.id=p.environment_id CROSS JOIN LATERAL jsonb_array_elements(e.capabilities) c(item) WHERE p.project_id=$1 AND e.error IS NULL ORDER BY e.id,c.item->>'id' LIMIT 100").bind(project).fetch_all(db).await?;
-    Ok(Value::Array(rows.into_iter().map(|r|json!({"environment":r.get::<String,_>("name"),"name":r.get::<String,_>("label"),"kind":r.get::<String,_>("kind")})).collect()))
-}
-
 async fn update(db: &PgPool, source: &discovery::Source) -> Result<(), sqlx::Error> {
     let result = tokio::time::timeout(Duration::from_secs(30), discovery::fetch(source)).await;
     let data = result.ok().and_then(Result::ok);

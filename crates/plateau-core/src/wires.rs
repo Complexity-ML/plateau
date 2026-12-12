@@ -58,12 +58,7 @@ pub enum WireCheck {
 pub fn bridge_for(from: PortType, to: PortType) -> Option<&'static str> {
     use PortType::*;
     match (from, to) {
-        (Event, Table) => Some("postgres"),
-        (Event, File) => Some("storage"),
         (Event, Message) => Some("map_fields"),
-        (Table, Event) => Some("queue"),
-        (File, Table) => Some("code_python"),
-        (Message, Table) => Some("code_typescript"),
         _ => None,
     }
 }

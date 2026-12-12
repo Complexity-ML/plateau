@@ -40,7 +40,6 @@ export type RecentRun = {
 };
 export type Dashboard = { projects: ProjectState[]; recentRuns: RecentRun[] };
 
-export type SandboxSummary = { byState: Record<string, { count: number; monthlyEur: number }>; inUseHit: number };
 
 async function json<T>(res: Response): Promise<T> {
   // Session expirée : on revient à l'écran de connexion.
@@ -112,8 +111,6 @@ export const api = {
   decide: (id: string, run: string, cardId: string, approved: boolean) =>
     send<void>(`/api/projects/${id}/runs/${run}/decision`, "POST", { cardId, approved }),
   stop: (id: string, zoneId?: string) => send<{ stopped: number }>(`/api/projects/${id}/stop`, "POST", { zoneId }),
-  sandbox: (id: string) => fetch(`/api/projects/${id}/sandbox`).then((r) => json<SandboxSummary>(r)),
-  resetSandbox: (id: string) => send<SandboxSummary>(`/api/projects/${id}/sandbox/reset`, "POST"),
   decideProposal: (id: string, proposal: string, approved: boolean) =>
     send<{ status: string; runId?: string }>(`/api/projects/${id}/proposals/${proposal}/decision`, "POST", { approved }),
   resetBounds: (id: string, card: string) => send<void>(`/api/projects/${id}/bounds/${card}/reset`, "POST"),

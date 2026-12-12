@@ -292,7 +292,7 @@ out(quality::decide(&self.state,uuid(&a.project_id,"project_id")?,uuid(&a.review
     #[tool(description="Liste les types de cartes, ports et propriétés de configuration. Les descriptions indiquent les fonctions prévues. Consulter execution pour les limites réelles.",annotations(read_only_hint=true,open_world_hint=false))]
     async fn list_card_types(&self,Extension(parts):Extension<Parts>)->ToolResult{
         user(&parts)?;
-        let builtins=environments::palette::builtins(None,true);
+        let builtins=environments::palette::builtins(true);
         let cards:Vec<_>=plateau_core::catalog().into_iter().filter(|k|builtins.contains(&k.id.as_str())||k.id.starts_with("source_")).map(|k|{
             let execution=match k.id.as_str(){
                 "source_action"=>"lecture du service, exécutée directement",
@@ -323,7 +323,7 @@ out(quality::decide(&self.state,uuid(&a.project_id,"project_id")?,uuid(&a.review
         out(json!({"project":p,"revision":room.with_doc(crate::canvas_edit::revision),"url":format!("{}/#/p/{}",self.state.auth.public_url,p.id)}))
     }
 
-    #[tool(description="Modifie un lot de zones, cartes et fils sans exécution. Lire get_project puis tester dry_run=true. changes contient collection (zones/cards/wires), action (add/update/remove), id et fields. Zone : label,x,y,width,height,color et options paused,listenTo,entryCard,eventRule,mission,monthlyAlert. Carte : kind,label,x,y,zoneId,config. Fil : source,sourcePort,target,targetPort. Pour supprimer, retirer les références dans le même lot. Avec dry_run=false les modifications sont immédiatement partagées.",annotations(read_only_hint=false,destructive_hint=true,idempotent_hint=false,open_world_hint=false))]
+    #[tool(description="Modifie un lot de zones, cartes et fils sans exécution. Lire get_project puis tester dry_run=true. changes contient collection (zones/cards/wires), action (add/update/remove), id et fields. Zone : label,x,y,width,height,color et options paused,listenTo,entryCard,eventRule,monthlyAlert. Carte : kind,label,x,y,zoneId,config. Fil : source,sourcePort,target,targetPort. Pour supprimer, retirer les références dans le même lot. Avec dry_run=false les modifications sont immédiatement partagées.",annotations(read_only_hint=false,destructive_hint=true,idempotent_hint=false,open_world_hint=false))]
     async fn edit_canvas(&self,Extension(parts):Extension<Parts>,Parameters(a):Parameters<crate::canvas_edit::Edit>)->ToolResult{
         let u=editor(&parts)?;
         let p=self.project(&parts,&a.project_id).await?;
@@ -443,28 +443,6 @@ out(quality::decide(&self.state,uuid(&a.project_id,"project_id")?,uuid(&a.review
         let canvas = room.with_doc(snapshot::canvas);
         let runs = a.runs_per_month.unwrap_or(10_000.0).clamp(0.0, 1e9);
         out(json!({ "runsPerMonth": runs, "estimate": plateau_core::estimate(&canvas, runs) }))
-    }
-
-    #[tool(description = "Inventaire cloud du projet (bêta, ressources simulées) : nombre et coût par état, ressources orphelines restantes, ressources encore utilisées touchées par erreur.", annotations(read_only_hint = true, open_world_hint = false))]
-    async fn get_cloud_inventory(&self, Extension(parts): Extension<Parts>, Parameters(a): Parameters<ProjectArg>) -> ToolResult {
-        user(&parts)?;
-        let p = self.project(&parts, &a.project_id).await?;
-        let db = &self.state.db;
-        engine::cards::seed_sandbox(db, p.id).await.map_err(|e| e.to_string())?;
-        let summary = engine::cards::sandbox_summary(db, p.id).await.map_err(|e| e.to_string())?;
-        let rows = sqlx::query(
-            "SELECT id, kind, name, region, owner, monthly_eur FROM sandbox_resources
-             WHERE project_id = $1 AND owner IS NULL AND state IN ('active', 'tagged') ORDER BY seq LIMIT 50",
-        )
-        .bind(p.id)
-        .fetch_all(db)
-        .await
-        .map_err(|e| e.to_string())?;
-        let orphans: Vec<Value> = rows
-            .iter()
-            .map(|r| json!({ "id": r.get::<String, _>("id"), "kind": r.get::<String, _>("kind"), "name": r.get::<String, _>("name"), "region": r.get::<String, _>("region"), "monthlyEur": r.get::<f64, _>("monthly_eur") }))
-            .collect();
-        out(json!({ "simulated": true, "summary": summary, "orphansRemaining": orphans }))
     }
 
     #[tool(description = "Propose de lancer un flux depuis une carte déclencheur. Rien ne s'exécute tout de suite : la proposition s'affiche dans Plateau et un humain l'approuve ou la refuse. Une fois approuvé, le flux reste soumis aux cartes Validation humaine et à l'automatisation bornée. Suivre le résultat avec get_proposal.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]

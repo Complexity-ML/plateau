@@ -2,7 +2,6 @@
 //! l'API, ce qui permet aux activités d'écrire les traces directement dans le canevas.
 
 mod dynamic;
-mod agent;
 pub mod activities;
 pub mod cards;
 pub mod live;

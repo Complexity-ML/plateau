@@ -91,22 +91,8 @@ mod tests {
     }
 
     #[test]
-    fn postgres_size_drives_cost() {
-        let canvas = Canvas {
-            cards: vec![card("a", "postgres", Some("z"), json!({"size": "m"})), card("b", "postgres", None, json!({}))],
-            ..Default::default()
-        };
-        let e = estimate(&canvas, 10_000.0);
-        assert_eq!(e.per_card["a"], 60.0);
-        assert_eq!(e.per_card["b"], 15.0);
-        assert_eq!(e.per_zone["z"], 60.0);
-        assert_eq!(e.total_monthly_eur, 75.0);
-    }
-
-    #[test]
-    fn agent_cost_scales_with_runs() {
-        let canvas = Canvas { cards: vec![card("a", "agent", None, json!({"model": "small"}))], ..Default::default() };
-        assert_eq!(estimate(&canvas, 10_000.0).total_monthly_eur, 10.0);
-        assert_eq!(estimate(&canvas, 20_000.0).total_monthly_eur, 20.0);
+    fn logic_cards_are_free() {
+        let canvas = Canvas { cards: vec![card("a", "condition", Some("z"), json!({}))], ..Default::default() };
+        assert_eq!(estimate(&canvas, 10_000.0).total_monthly_eur, 0.0);
     }
 }

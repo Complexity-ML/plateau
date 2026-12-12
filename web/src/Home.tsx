@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, type Project } from "./api";
+import { api, type AdminUser, type Project, type User } from "./api";
 
-export function Home() {
+export function Home({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +31,8 @@ export function Home() {
           <p>Un seul canevas vivant pour l'infra cloud, les workflows et les agents.</p>
         </div>
       </header>
+
+      <Account user={user} onLogout={onLogout} />
 
       {error && <div className="banner error">Serveur injoignable : {error}</div>}
 
@@ -70,12 +72,103 @@ export function Home() {
         <ul className="project-list">
           {projects?.map((p) => (
             <li key={p.id}>
-              <a href={`#/p/${p.id}`}>{p.name}</a>
+              <span>
+                <a href={`#/p/${p.id}`}>{p.name}</a>
+                {p.visibility === "demo" && <span className="demo-tag" title="Projet partagé avec tous les comptes">démo</span>}
+              </span>
               <span className="muted">{new Date(p.createdAt).toLocaleDateString("fr-FR")}</span>
             </li>
           ))}
         </ul>
       </section>
+
+      {user.isAdmin && <Admin me={user} />}
     </div>
+  );
+}
+
+function Account({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const changePassword = async () => {
+    const current = prompt("Mot de passe actuel (laisser vide pour un compte Google ou GitHub sans mot de passe)") ?? null;
+    if (current === null) return;
+    const next = prompt("Nouveau mot de passe (8 caractères minimum)");
+    if (!next) return;
+    try {
+      await api.changePassword(current, next);
+      alert("Mot de passe changé.");
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <div className="account-bar">
+      <span className="muted">
+        {user.email}
+        {user.isAdmin && " · admin"}
+      </span>
+      <button className="ghost" onClick={changePassword}>Mot de passe</button>
+      <button
+        onClick={async () => {
+          await api.logout().catch(() => undefined);
+          onLogout();
+        }}
+      >
+        Déconnexion
+      </button>
+    </div>
+  );
+}
+
+/** Administration : tous les comptes de l'instance. */
+function Admin({ me }: { me: User }) {
+  const [users, setUsers] = useState<AdminUser[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => api.adminUsers().then(setUsers).catch((e) => setError(String(e)));
+  useEffect(() => {
+    load();
+  }, []);
+  const act = async (f: () => Promise<void>) => {
+    try {
+      await f();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <section className="home-card">
+      <h2>Administration · comptes</h2>
+      {error && <div className="banner error">{error}</div>}
+      {users === null && !error && <p className="muted">Chargement…</p>}
+      <ul className="project-list user-list">
+        {users?.map((u) => (
+          <li key={u.id}>
+            <span>
+              <strong>{u.email}</strong>
+              {u.isAdmin && <span className="demo-tag">admin</span>}
+              <br />
+              <span className="muted small">
+                {[u.password && "mot de passe", u.google && "Google", u.github && "GitHub"].filter(Boolean).join(", ") || "aucun accès"}
+                {" · "}
+                {u.projects} projet{u.projects > 1 ? "s" : ""} · inscrit le {new Date(u.createdAt).toLocaleDateString("fr-FR")}
+              </span>
+            </span>
+            {u.id !== me.id && (
+              <span className="actions">
+                <button className="ghost" onClick={() => act(() => api.adminPatchUser(u.id, { isAdmin: !u.isAdmin }))}>
+                  {u.isAdmin ? "Retirer admin" : "Rendre admin"}
+                </button>
+                <button
+                  className="ghost"
+                  onClick={() => confirm(`Supprimer le compte ${u.email} ? Ses projets resteront, visibles des admins.`) && act(() => api.adminDeleteUser(u.id))}
+                >
+                  Supprimer
+                </button>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

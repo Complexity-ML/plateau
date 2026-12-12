@@ -18,6 +18,10 @@ pub struct Project {
     pub created_at: DateTime<Utc>,
     /// Bêta « automatisation bornée » activée sur ce projet.
     pub beta_bounded: bool,
+    /// Compte propriétaire (None : projet de démonstration d'avant les comptes).
+    pub owner_id: Option<Uuid>,
+    /// « private » (propriétaire et admins) ou « demo » (tout compte connecté).
+    pub visibility: String,
 }
 
 fn project_from_row(r: sqlx::postgres::PgRow) -> Result<Project, sqlx::Error> {
@@ -26,6 +30,8 @@ fn project_from_row(r: sqlx::postgres::PgRow) -> Result<Project, sqlx::Error> {
         name: r.try_get("name")?,
         created_at: r.try_get("created_at")?,
         beta_bounded: r.try_get("beta_bounded")?,
+        owner_id: r.try_get("owner_id")?,
+        visibility: r.try_get("visibility")?,
     })
 }
 
@@ -62,17 +68,8 @@ pub async fn run_workflow(db: &PgPool, project: Uuid, run: Uuid) -> Result<Optio
     sqlx::query_scalar("SELECT workflow_id FROM runs WHERE project_id = $1 AND id = $2").bind(project).bind(run).fetch_optional(db).await
 }
 
-pub async fn list_projects(db: &PgPool) -> Result<Vec<Project>, sqlx::Error> {
-    sqlx::query("SELECT id, name, created_at, beta_bounded FROM projects ORDER BY created_at")
-        .fetch_all(db)
-        .await?
-        .into_iter()
-        .map(project_from_row)
-        .collect()
-}
-
 pub async fn get_project(db: &PgPool, id: Uuid) -> Result<Option<Project>, sqlx::Error> {
-    sqlx::query("SELECT id, name, created_at, beta_bounded FROM projects WHERE id = $1")
+    sqlx::query("SELECT id, name, created_at, beta_bounded, owner_id, visibility FROM projects WHERE id = $1")
         .bind(id)
         .fetch_optional(db)
         .await?
@@ -80,13 +77,50 @@ pub async fn get_project(db: &PgPool, id: Uuid) -> Result<Option<Project>, sqlx:
         .transpose()
 }
 
-pub async fn create_project(db: &PgPool, name: &str) -> Result<Project, sqlx::Error> {
-    let r = sqlx::query("INSERT INTO projects (id, name) VALUES ($1, $2) RETURNING id, name, created_at, beta_bounded")
-        .bind(Uuid::new_v4())
-        .bind(name)
-        .fetch_one(db)
-        .await?;
+pub async fn create_project(db: &PgPool, name: &str, owner: Uuid) -> Result<Project, sqlx::Error> {
+    let r = sqlx::query(
+        "INSERT INTO projects (id, name, owner_id) VALUES ($1, $2, $3)
+         RETURNING id, name, created_at, beta_bounded, owner_id, visibility",
+    )
+    .bind(Uuid::new_v4())
+    .bind(name)
+    .bind(owner)
+    .fetch_one(db)
+    .await?;
     project_from_row(r)
+}
+
+/// Projets visibles par un compte : les siens et les démos ; tous pour un admin.
+pub async fn projects_for(db: &PgPool, user: Uuid, admin: bool) -> Result<Vec<Project>, sqlx::Error> {
+    sqlx::query(
+        "SELECT id, name, created_at, beta_bounded, owner_id, visibility FROM projects
+         WHERE $2 OR owner_id = $1 OR visibility = 'demo' ORDER BY created_at",
+    )
+    .bind(user)
+    .bind(admin)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .map(project_from_row)
+    .collect()
+}
+
+/// Le compte peut-il ouvrir ce projet ? (propriétaire, démo, ou admin)
+pub async fn can_access(db: &PgPool, project: Uuid, user: Uuid, admin: bool) -> Result<bool, sqlx::Error> {
+    let hit: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM projects WHERE id = $1 AND ($3 OR owner_id = $2 OR visibility = 'demo')",
+    )
+    .bind(project)
+    .bind(user)
+    .bind(admin)
+    .fetch_optional(db)
+    .await?;
+    Ok(hit.is_some())
+}
+
+pub async fn set_visibility(db: &PgPool, id: Uuid, visibility: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE projects SET visibility = $2 WHERE id = $1").bind(id).bind(visibility).execute(db).await?;
+    Ok(())
 }
 
 pub async fn load_doc(db: &PgPool, project: Uuid) -> Result<Option<Vec<u8>>, sqlx::Error> {

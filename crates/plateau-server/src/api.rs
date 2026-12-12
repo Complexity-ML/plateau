@@ -3,12 +3,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use plateau_core::{PortType, WireCheck};
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::accounts::Account;
 use crate::{db, engine, snapshot, AppState};
 
 pub fn router() -> Router<AppState> {
@@ -78,8 +79,8 @@ async fn check_wire(Query(q): Query<WireQuery>) -> Json<WireCheck> {
     Json(plateau_core::check_wire(q.from, q.to))
 }
 
-async fn list_projects(State(s): State<AppState>) -> ApiResult<Json<Vec<db::Project>>> {
-    Ok(Json(db::list_projects(&s.db).await?))
+async fn list_projects(State(s): State<AppState>, Extension(me): Extension<Account>) -> ApiResult<Json<Vec<db::Project>>> {
+    Ok(Json(db::projects_for(&s.db, me.id, me.is_admin).await?))
 }
 
 #[derive(Deserialize)]
@@ -87,12 +88,16 @@ struct NewProject {
     name: String,
 }
 
-async fn create_project(State(s): State<AppState>, Json(body): Json<NewProject>) -> ApiResult<(StatusCode, Json<db::Project>)> {
+async fn create_project(
+    State(s): State<AppState>,
+    Extension(me): Extension<Account>,
+    Json(body): Json<NewProject>,
+) -> ApiResult<(StatusCode, Json<db::Project>)> {
     let name = body.name.trim();
     if name.is_empty() || name.len() > 120 {
         return Err(ApiError(StatusCode::BAD_REQUEST, "nom de projet invalide".into()));
     }
-    Ok((StatusCode::CREATED, Json(db::create_project(&s.db, name).await?)))
+    Ok((StatusCode::CREATED, Json(db::create_project(&s.db, name, me.id).await?)))
 }
 
 async fn require_project(s: &AppState, id: Uuid) -> ApiResult<db::Project> {
@@ -138,10 +143,26 @@ async fn engine_status(State(s): State<AppState>) -> Json<serde_json::Value> {
 #[serde(rename_all = "camelCase")]
 struct PatchProject {
     beta_bounded: Option<bool>,
+    /// « private » ou « demo » : réservé au propriétaire et aux admins.
+    visibility: Option<String>,
 }
 
-async fn patch_project(State(s): State<AppState>, Path(id): Path<Uuid>, Json(body): Json<PatchProject>) -> ApiResult<Json<db::Project>> {
-    require_project(&s, id).await?;
+async fn patch_project(
+    State(s): State<AppState>,
+    Extension(me): Extension<Account>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<PatchProject>,
+) -> ApiResult<Json<db::Project>> {
+    let project = require_project(&s, id).await?;
+    if let Some(v) = body.visibility.as_deref() {
+        if !(me.is_admin || project.owner_id == Some(me.id)) {
+            return Err(ApiError(StatusCode::FORBIDDEN, "Seul le propriétaire du projet peut changer sa visibilité.".into()));
+        }
+        if !matches!(v, "private" | "demo") {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "visibilité inconnue".into()));
+        }
+        db::set_visibility(&s.db, id, v).await?;
+    }
     if let Some(on) = body.beta_bounded {
         db::set_beta(&s.db, id, on).await?;
     }

@@ -110,9 +110,24 @@ impl PlateauMcp {
         Self { state, tool_router: Self::tool_router() }
     }
 
-    async fn project(&self, id: &str) -> Result<db::Project, String> {
+    /// Projet visible par l'utilisateur du jeton (le sien, une démo, ou tout projet pour un admin).
+    async fn project(&self, parts: &Parts, id: &str) -> Result<db::Project, String> {
+        let u = user(parts)?;
         let id = uuid(id, "project_id")?;
+        let admin = self.is_admin(u.id).await?;
+        if !db::can_access(&self.state.db, id, u.id, admin).await.map_err(|e| e.to_string())? {
+            return Err("projet introuvable".into());
+        }
         db::get_project(&self.state.db, id).await.map_err(|e| e.to_string())?.ok_or_else(|| "projet introuvable".into())
+    }
+
+    async fn is_admin(&self, user: Uuid) -> Result<bool, String> {
+        sqlx::query_scalar("SELECT is_admin FROM users WHERE id = $1")
+            .bind(user)
+            .fetch_optional(&self.state.db)
+            .await
+            .map(|v| v.unwrap_or(false))
+            .map_err(|e| e.to_string())
     }
 
     #[tool(description = "Liste les environnements de l’instance, même sans projet. Métadonnées uniquement.", annotations(read_only_hint = true, open_world_hint = false))]
@@ -133,8 +148,9 @@ impl PlateauMcp {
 
     #[tool(description = "Liste les projets Plateau : identifiant, nom, date, bêta automatisation bornée activée ou non.", annotations(read_only_hint = true, open_world_hint = false))]
     async fn list_projects(&self, Extension(parts): Extension<Parts>) -> ToolResult {
-        user(&parts)?;
-        let projects = db::list_projects(&self.state.db).await.map_err(|e| e.to_string())?;
+        let u = user(&parts)?;
+        let admin = self.is_admin(u.id).await?;
+        let projects = db::projects_for(&self.state.db, u.id, admin).await.map_err(|e| e.to_string())?;
         out(json!(projects
             .iter()
             .map(|p| json!({ "id": p.id, "name": p.name, "createdAt": p.created_at, "betaBounded": p.beta_bounded }))
@@ -144,7 +160,7 @@ impl PlateauMcp {
     #[tool(description = "Décrit un projet : zones, cartes (type, famille, réglages, écrit vers l'extérieur ou non), fils typés entre ports, et liste des déclencheurs exécutables.", annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_project(&self, Extension(parts): Extension<Parts>, Parameters(a): Parameters<ProjectArg>) -> ToolResult {
         user(&parts)?;
-        let p = self.project(&a.project_id).await?;
+        let p = self.project(&parts, &a.project_id).await?;
         let room = self.state.rooms.get(p.id).await.map_err(|e| e.to_string())?;
         let canvas = room.with_doc(snapshot::canvas);
         let cards: Vec<Value> = canvas
@@ -181,7 +197,7 @@ impl PlateauMcp {
     #[tool(description = "État en direct d'un projet : dernier statut de chaque carte (ok, erreur, incident, en attente de validation…) avec son message, état des cartes Bornes (palier, confiance, incidents), exécutions récentes et propositions en attente.", annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_status(&self, Extension(parts): Extension<Parts>, Parameters(a): Parameters<ProjectArg>) -> ToolResult {
         user(&parts)?;
-        let p = self.project(&a.project_id).await?;
+        let p = self.project(&parts, &a.project_id).await?;
         let room = self.state.rooms.get(p.id).await.map_err(|e| e.to_string())?;
         let (live, runs, proposals) =
             room.with_doc(|d| (snapshot::map_json(d, "live"), snapshot::map_json(d, "runs"), snapshot::map_json(d, "proposals")));
@@ -220,7 +236,7 @@ impl PlateauMcp {
     #[tool(description = "Coût mensuel estimé d'un projet, par carte, par zone et au total, en euros.", annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_costs(&self, Extension(parts): Extension<Parts>, Parameters(a): Parameters<CostArgs>) -> ToolResult {
         user(&parts)?;
-        let p = self.project(&a.project_id).await?;
+        let p = self.project(&parts, &a.project_id).await?;
         let room = self.state.rooms.get(p.id).await.map_err(|e| e.to_string())?;
         let canvas = room.with_doc(snapshot::canvas);
         let runs = a.runs_per_month.unwrap_or(10_000.0).clamp(0.0, 1e9);
@@ -230,7 +246,7 @@ impl PlateauMcp {
     #[tool(description = "Inventaire cloud du projet (bêta, ressources simulées) : nombre et coût par état, ressources orphelines restantes, ressources encore utilisées touchées par erreur.", annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_cloud_inventory(&self, Extension(parts): Extension<Parts>, Parameters(a): Parameters<ProjectArg>) -> ToolResult {
         user(&parts)?;
-        let p = self.project(&a.project_id).await?;
+        let p = self.project(&parts, &a.project_id).await?;
         let db = &self.state.db;
         engine::cards::seed_sandbox(db, p.id).await.map_err(|e| e.to_string())?;
         let summary = engine::cards::sandbox_summary(db, p.id).await.map_err(|e| e.to_string())?;
@@ -252,7 +268,7 @@ impl PlateauMcp {
     #[tool(description = "Propose de lancer un flux depuis une carte déclencheur. Rien ne s'exécute tout de suite : la proposition s'affiche dans Plateau et un humain l'approuve ou la refuse. Une fois approuvé, le flux reste soumis aux cartes Validation humaine et à l'automatisation bornée. Suivre le résultat avec get_proposal.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
     async fn propose_run(&self, Extension(parts): Extension<Parts>, Parameters(a): Parameters<ProposeArgs>) -> ToolResult {
         let u = user(&parts)?;
-        let p = self.project(&a.project_id).await?;
+        let p = self.project(&parts, &a.project_id).await?;
         let reason = a.reason.trim();
         if reason.is_empty() {
             return Err("reason est obligatoire : expliquez à l'humain pourquoi lancer ce flux".into());
@@ -294,7 +310,7 @@ impl PlateauMcp {
     #[tool(description = "Statut d'une proposition (en attente, approuvée, refusée) et, si elle a été lancée, l'état de son exécution.", annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_proposal(&self, Extension(parts): Extension<Parts>, Parameters(a): Parameters<ProposalArgs>) -> ToolResult {
         user(&parts)?;
-        let p = self.project(&a.project_id).await?;
+        let p = self.project(&parts, &a.project_id).await?;
         let pid = uuid(&a.proposal_id, "proposal_id")?;
         let row = sqlx::query(
             "SELECT pr.status, pr.reason, pr.trigger, pr.run_id, r.status AS run_status, r.message AS run_message
@@ -316,7 +332,7 @@ impl PlateauMcp {
     #[tool(description = "Arrête immédiatement les exécutions en cours d'un projet, ou d'une seule zone. Action de sécurité, sans validation.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn stop_runs(&self, Extension(parts): Extension<Parts>, Parameters(a): Parameters<StopArgs>) -> ToolResult {
         let u = user(&parts)?;
-        let p = self.project(&a.project_id).await?;
+        let p = self.project(&parts, &a.project_id).await?;
         let runs = db::running_runs(&self.state.db, p.id, a.zone_id.as_deref()).await.map_err(|e| e.to_string())?;
         let reason = format!("à la demande de {}", u.client);
         let mut stopped = 0;

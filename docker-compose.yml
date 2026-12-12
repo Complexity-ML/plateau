@@ -19,6 +19,13 @@ services:
       PLATEAU_PUBLIC_URL: ${PLATEAU_PUBLIC_URL:-http://localhost:8080}
       # Si défini, créer un compte Plateau demande ce code d'invitation.
       PLATEAU_INVITE_CODE: ${PLATEAU_INVITE_CODE:-}
+      # Administrateur créé au premier démarrage (mot de passe provisoire dans les journaux).
+      PLATEAU_ADMIN_EMAIL: ${PLATEAU_ADMIN_EMAIL:-}
+      # Connexion « avec Google » / « avec GitHub » : actives si les identifiants sont fournis.
+      PLATEAU_GOOGLE_CLIENT_ID: ${PLATEAU_GOOGLE_CLIENT_ID:-}
+      PLATEAU_GOOGLE_CLIENT_SECRET: ${PLATEAU_GOOGLE_CLIENT_SECRET:-}
+      PLATEAU_GITHUB_CLIENT_ID: ${PLATEAU_GITHUB_CLIENT_ID:-}
+      PLATEAU_GITHUB_CLIENT_SECRET: ${PLATEAU_GITHUB_CLIENT_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy

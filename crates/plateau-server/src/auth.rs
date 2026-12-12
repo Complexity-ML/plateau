@@ -41,13 +41,21 @@ pub struct AuthConfig {
     pub public_url: String,
     /// Si défini, la création de compte demande ce code d'invitation.
     pub invite_code: Option<String>,
+    /// Connexion « avec Google » / « avec GitHub » de l'interface (identifiants OAuth de l'exploitant).
+    pub google: Option<crate::accounts::OAuthApp>,
+    pub github: Option<crate::accounts::OAuthApp>,
 }
 
 impl AuthConfig {
     pub fn from_env() -> Self {
         let public_url = std::env::var("PLATEAU_PUBLIC_URL").unwrap_or_else(|_| "http://localhost:8080".into());
         let invite_code = std::env::var("PLATEAU_INVITE_CODE").ok().filter(|s| !s.trim().is_empty());
-        AuthConfig { public_url: public_url.trim_end_matches('/').to_string(), invite_code }
+        AuthConfig {
+            public_url: public_url.trim_end_matches('/').to_string(),
+            invite_code,
+            google: crate::accounts::OAuthApp::from_env("PLATEAU_GOOGLE"),
+            github: crate::accounts::OAuthApp::from_env("PLATEAU_GITHUB"),
+        }
     }
     pub fn mcp_url(&self) -> String {
         format!("{}/mcp", self.public_url)
@@ -70,7 +78,7 @@ pub fn router() -> Router<AppState> {
 
 // ------------------------------------------------------------------ utilitaires
 
-fn random_token() -> String {
+pub fn random_token() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 
@@ -213,7 +221,7 @@ async fn client(db: &PgPool, id: &str) -> sqlx::Result<Option<(Option<String>, V
 
 // ------------------------------------------------------------------ autorisation
 
-#[derive(Deserialize, Clone, Default)]
+#[derive(Deserialize, serde::Serialize, Clone, Default)]
 struct AuthorizeParams {
     #[serde(default)]
     response_type: String,
@@ -290,7 +298,7 @@ fn redirect_error(s: &AppState, p: &AuthorizeParams, error: &str, description: &
     Redirect::to(&url).into_response()
 }
 
-fn urlencode(s: &str) -> String {
+pub fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
@@ -315,12 +323,13 @@ label{{display:block;margin:12px 0 4px;font-weight:600;font-size:13px}}
 input[type=email],input[type=password],input[type=text]{{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #CFCBBF;border-radius:9px;font:inherit}}
 .modes{{display:flex;gap:16px;margin-top:14px;font-size:14px}} .modes label{{display:inline;font-weight:400;margin:0}}
 button{{margin-top:18px;width:100%;padding:10px;border:0;border-radius:10px;background:#16171B;color:#fff;font:inherit;font-weight:600;cursor:pointer}}
+a.alt{{display:block;text-align:center;margin-top:10px;padding:9px;border:1px solid #CFCBBF;border-radius:10px;color:#16171B;text-decoration:none;font-weight:600}}
 ul{{padding-left:18px;margin:8px 0}} .err{{color:#B4372E;font-weight:600}} code{{background:#F1EFE8;padding:1px 5px;border-radius:5px}}
 </style></head><body><main><div class="logo">P</div>{body}</main></body></html>"#
     )
 }
 
-fn consent_form(s: &AppState, p: &AuthorizeParams, client: &str, error: Option<&str>, email: &str) -> Html<String> {
+fn consent_form(s: &AppState, p: &AuthorizeParams, client: &str, error: Option<&str>, email: &str, session: Option<&str>) -> Html<String> {
     let host = p.redirect_uri.split('/').nth(2).unwrap_or("?");
     let invite = if s.auth.invite_code.is_some() {
         r#"<label for="invite">Code d'invitation (création de compte uniquement)</label><input id="invite" name="invite" type="text" autocomplete="off">"#
@@ -333,6 +342,35 @@ fn consent_form(s: &AppState, p: &AuthorizeParams, client: &str, error: Option<&
     } else {
         ""
     };
+    // Retour vers cette page après une connexion Google / GitHub.
+    let back = urlencode(&format!("/oauth/authorize?{}", serde_urlencoded::to_string(p).unwrap_or_default()));
+    let mut providers = String::new();
+    if s.auth.google.is_some() {
+        providers.push_str(&format!(r#"<a class="alt" href="/auth/google?next={back}">Continuer avec Google</a>"#));
+    }
+    if s.auth.github.is_some() {
+        providers.push_str(&format!(r#"<a class="alt" href="/auth/github?next={back}">Continuer avec GitHub</a>"#));
+    }
+    let login = match session {
+        Some(who) => format!(
+            r#"<form method="post" action="/oauth/authorize">{hidden}<input type="hidden" name="mode" value="session">
+<p>Connecté à Plateau en tant que <strong>{who}</strong>.</p>
+<button type="submit">Autoriser</button></form>"#,
+            hidden = p.hidden_fields(),
+            who = esc(who),
+        ),
+        None => format!(
+            r#"{providers}<form method="post" action="/oauth/authorize">{hidden}
+<div class="modes"><label><input type="radio" name="mode" value="login" checked> J'ai un compte</label>
+<label><input type="radio" name="mode" value="signup"> Créer un compte</label></div>
+<label for="email">Email</label><input id="email" name="email" type="email" required autocomplete="email" value="{email}">
+<label for="password">Mot de passe</label><input id="password" name="password" type="password" required minlength="8" autocomplete="current-password">
+{invite}
+<button type="submit">Se connecter et autoriser</button></form>"#,
+            hidden = p.hidden_fields(),
+            email = esc(email),
+        ),
+    };
     Html(page(
         "Autoriser l'accès",
         &format!(
@@ -344,24 +382,17 @@ fn consent_form(s: &AppState, p: &AuthorizeParams, client: &str, error: Option<&
 <li>arrêter des exécutions en cours.</li></ul>
 <p class="muted">Aucune clé API n'est demandée : le modèle tourne avec votre abonnement {client}.</p>
 {err}
-<form method="post" action="/oauth/authorize">{hidden}
-<div class="modes"><label><input type="radio" name="mode" value="login" checked> J'ai un compte</label>
-<label><input type="radio" name="mode" value="signup"> Créer un compte</label></div>
-<label for="email">Email</label><input id="email" name="email" type="email" required autocomplete="email" value="{email}">
-<label for="password">Mot de passe</label><input id="password" name="password" type="password" required minlength="8" autocomplete="current-password">
-{invite}
-<button type="submit">Se connecter et autoriser</button></form>"#,
+{login}"#,
             client = esc(client),
             host = esc(host),
-            hidden = p.hidden_fields(),
-            email = esc(email),
         ),
     ))
 }
 
-async fn authorize_page(State(s): State<AppState>, Query(p): Query<AuthorizeParams>) -> Response {
+async fn authorize_page(State(s): State<AppState>, headers: HeaderMap, Query(p): Query<AuthorizeParams>) -> Response {
+    let session = crate::accounts::session_account(&s.db, &headers).await;
     match check_request(&s, &p).await {
-        Ok(client) => consent_form(&s, &p, &client, None, "").into_response(),
+        Ok(client) => consent_form(&s, &p, &client, None, "", session.as_ref().map(|a| a.email.as_str())).into_response(),
         Err(r) => r,
     }
 }
@@ -379,21 +410,23 @@ struct AuthorizeForm {
     invite: Option<String>,
 }
 
-async fn authorize_submit(State(s): State<AppState>, Form(f): Form<AuthorizeForm>) -> Response {
+async fn authorize_submit(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<AuthorizeForm>) -> Response {
     let p = f.params;
     let client = match check_request(&s, &p).await {
         Ok(c) => c,
         Err(r) => return r,
     };
+    // Session du navigateur : cookie SameSite=Lax, donc jamais envoyé par un formulaire d'un autre site.
+    let session = crate::accounts::session_account(&s.db, &headers).await;
     let email = f.email.trim().to_lowercase();
-    let again = |msg: &str| consent_form(&s, &p, &client, Some(msg), &email).into_response();
-    if !email.contains('@') || email.len() > 200 {
-        return again("Adresse email invalide.");
-    }
-    if f.password.len() < 8 || f.password.len() > 200 {
-        return again("Le mot de passe doit faire au moins 8 caractères.");
-    }
+    let again = |msg: &str| consent_form(&s, &p, &client, Some(msg), &email, None).into_response();
     let user = match f.mode.as_str() {
+        "session" => match session {
+            Some(a) => a.id,
+            None => return again("Session expirée : reconnectez-vous."),
+        },
+        _ if !email.contains('@') || email.len() > 200 => return again("Adresse email invalide."),
+        _ if f.password.len() < 8 || f.password.len() > 200 => return again("Le mot de passe doit faire au moins 8 caractères."),
         "signup" => {
             if let Some(code) = &s.auth.invite_code {
                 if f.invite.as_deref().map(str::trim) != Some(code.as_str()) {
@@ -417,7 +450,7 @@ async fn authorize_submit(State(s): State<AppState>, Form(f): Form<AuthorizeForm
         _ => {
             let row = sqlx::query("SELECT id, password_hash FROM users WHERE email = $1").bind(&email).fetch_optional(&s.db).await;
             match row {
-                Ok(Some(r)) if verify_password(&f.password, &r.get::<String, _>("password_hash")) => r.get("id"),
+                Ok(Some(r)) if r.get::<Option<String>, _>("password_hash").is_some_and(|h| verify_password(&f.password, &h)) => r.get("id"),
                 Ok(_) => return again("Email ou mot de passe incorrect."),
                 Err(_) => return again("Erreur interne, réessayez."),
             }

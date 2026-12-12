@@ -1,5 +1,6 @@
 //! Serveur Plateau : API HTTP (Axum), synchronisation Yjs du canevas, persistance Postgres.
 
+mod accounts;
 mod api;
 mod inbound;
 mod auth;
@@ -43,6 +44,7 @@ async fn main() -> anyhow::Result<()> {
     let rooms = Arc::new(rooms::Rooms::new(db.clone()));
     let engine = Arc::new(engine::Engine::default());
     engine.spawn(db.clone(), rooms.clone());
+    accounts::ensure_admin(&db).await.context("compte administrateur")?;
     let auth = Arc::new(auth::AuthConfig::from_env());
     tracing::info!(url = %auth.mcp_url(), "serveur MCP (connecteur Claude / ChatGPT)");
     let state = AppState { db, rooms, engine, auth };
@@ -52,9 +54,16 @@ async fn main() -> anyhow::Result<()> {
         .route_service("/mcp", mcp::service(state.clone()))
         .layer(axum::middleware::from_fn_with_state(state.clone(), auth::require_token));
 
-    let mut app = Router::new()
+    // API et synchro du canevas : connexion obligatoire, accès limité aux projets visibles.
+    let protected = Router::new()
         .merge(api::router())
         .merge(environments::router())
+        .merge(accounts::router())
+        .layer(axum::middleware::from_fn_with_state(state.clone(), accounts::guard));
+
+    let mut app = Router::new()
+        .merge(protected)
+        .merge(accounts::oauth_router())
         .merge(auth::router())
         .merge(mcp)
         .with_state(state)

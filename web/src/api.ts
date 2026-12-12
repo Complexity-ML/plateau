@@ -9,11 +9,25 @@ export type Catalog = {
   families: { id: CardFamily; label: string }[];
 };
 
-export type Project = { id: string; name: string; createdAt: string; betaBounded: boolean };
+export type Project = {
+  id: string;
+  name: string;
+  createdAt: string;
+  betaBounded: boolean;
+  ownerId: string | null;
+  /** « private » : propriétaire et admins ; « demo » : tout compte connecté. */
+  visibility: "private" | "demo";
+};
+
+export type User = { id: string; email: string; isAdmin: boolean };
+export type Me = { user: User | null; providers: { google: boolean; github: boolean }; inviteRequired: boolean };
+export type AdminUser = User & { createdAt: string; password: boolean; google: boolean; github: boolean; projects: number };
 
 export type SandboxSummary = { byState: Record<string, { count: number; monthlyEur: number }>; inUseHit: number };
 
 async function json<T>(res: Response): Promise<T> {
+  // Session expirée : on revient à l'écran de connexion.
+  if (res.status === 401 && !res.url.includes("/api/auth/")) dispatchEvent(new Event("plateau:logout"));
   if (!res.ok) {
     const text = await res.text();
     let msg = text;
@@ -36,6 +50,16 @@ const send = <T>(url: string, method: string, body?: unknown) =>
   }).then((r) => json<T>(r));
 
 export const api = {
+  me: () => fetch("/api/auth/me").then((r) => json<Me>(r)),
+  login: (email: string, password: string) => send<{ user: User }>("/api/auth/login", "POST", { email, password }),
+  signup: (email: string, password: string, invite?: string) =>
+    send<{ user: User }>("/api/auth/signup", "POST", { email, password, invite }),
+  logout: () => send<void>("/api/auth/logout", "POST"),
+  changePassword: (current: string, newPassword: string) =>
+    send<void>("/api/auth/password", "POST", { current, newPassword }),
+  adminUsers: () => fetch("/api/admin/users").then((r) => json<AdminUser[]>(r)),
+  adminPatchUser: (id: string, patch: { isAdmin?: boolean }) => send<void>(`/api/admin/users/${id}`, "PATCH", patch),
+  adminDeleteUser: (id: string) => send<void>(`/api/admin/users/${id}`, "DELETE"),
   catalog: () => fetch("/api/catalog").then((r) => json<Catalog>(r)),
   projects: () => fetch("/api/projects").then((r) => json<Project[]>(r)),
   project: (id: string) => fetch(`/api/projects/${id}`).then((r) => json<Project>(r)),
@@ -45,7 +69,7 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name }),
     }).then((r) => json<Project>(r)),
-  patchProject: (id: string, patch: { betaBounded?: boolean }) => send<Project>(`/api/projects/${id}`, "PATCH", patch),
+  patchProject: (id: string, patch: { betaBounded?: boolean; visibility?: Project["visibility"] }) => send<Project>(`/api/projects/${id}`, "PATCH", patch),
   engine: () => fetch("/api/engine").then((r) => json<{ ready: boolean }>(r)),
   startRun: (id: string, trigger: string, payload: unknown) =>
     send<{ runId: string; workflowId: string }>(`/api/projects/${id}/runs`, "POST", { trigger, payload }),

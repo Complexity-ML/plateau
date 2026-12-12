@@ -139,7 +139,14 @@ Plateau est aussi un **serveur MCP distant** (`/mcp`, transport Streamable HTTP,
 
 **Garde-fous.** L'assistant ne lance rien lui-même : `propose_run` affiche la proposition en haut du canevas, et un humain clique sur « Approuver et exécuter » ou « Refuser ». Une fois lancé, le flux reste soumis à ses cartes Validation humaine et à l'automatisation bornée. Seul l'arrêt est immédiat.
 
-**Limites de la bêta.** Un compte Plateau voit tous les projets de l'instance (pas encore de projets par compte), et l'interface web elle-même n'a pas de connexion. `PLATEAU_INVITE_CODE` limite la création de comptes.
+## Comptes et accès
+
+L'interface web, l'API et la synchronisation du canevas demandent une connexion : email et mot de passe, ou « Continuer avec Google / GitHub » quand leurs identifiants OAuth sont fournis (voir `.env.example`, URL de retour `<PLATEAU_PUBLIC_URL>/auth/<google|github>/callback`). Un compte Google ou GitHub est relié à un compte existant par son email vérifié.
+
+- Chaque projet appartient au compte qui l'a créé et reste **privé** par défaut. Un projet **démo** est ouvert à tous les comptes connectés. Les projets créés avant les comptes deviennent des démos.
+- `PLATEAU_ADMIN_EMAIL` crée l'administrateur au premier démarrage, avec un mot de passe provisoire affiché une seule fois dans les journaux. L'admin voit tous les projets et gère les comptes depuis l'accueil.
+- `PLATEAU_INVITE_CODE` réserve la création de comptes à ceux qui ont le code.
+- Le connecteur MCP n'expose que les projets visibles par le compte qui l'a autorisé.
 
 ## Automatisation bornée (bêta)
 
@@ -160,7 +167,7 @@ Un incident arrête la suite et, selon le réglage, redescend d'un palier ou rep
 - [ ] **Semaines 9 à 12, le déploiement** : plan OpenTofu piloté par le serveur Rust, écart de coût avant validation, propositions avec rejeu.
 - [x] Plateau serveur MCP (`rmcp`) avec OAuth : connecteur Claude et ChatGPT, actions validées par un humain.
 - [ ] Plateau client MCP : les outils d'autres serveurs MCP deviennent des cartes, avec garde-fous.
-- [ ] Projets par compte, connexion à l'interface web.
+- [x] Projets par compte, connexion à l'interface web.
 - [ ] Phase 2 : moteur de rendu du canevas en Rust/WebAssembly.
 
 Les prix du catalogue sont des estimations de départ, à recaler sur les grilles publiques des clouds.

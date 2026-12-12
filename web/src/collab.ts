@@ -7,6 +7,27 @@ import { wsBase } from "./api";
 import type { CardInstance } from "./types/generated/CardInstance";
 import type { Wire } from "./types/generated/Wire";
 import type { Zone } from "./types/generated/Zone";
+import type { BoundsState } from "./types/generated/BoundsState";
+
+export type CardLive = { status: string; message: string; runId: string; at: number; sample?: unknown };
+export type WireLive = { runId: string; at: number; items: number; count: number; sample?: unknown };
+export type BoundsLive = {
+  runId: string;
+  at: number;
+  tiers: string[];
+  state: BoundsState;
+  processed: number;
+  remaining: number;
+};
+export type RunEntry = {
+  status: string;
+  message?: string;
+  trigger: string;
+  zoneId?: string | null;
+  startedAt?: number;
+  endedAt?: number;
+  payload?: unknown;
+};
 
 export type Peer = { clientId: number; name: string; color: string; cursor?: { x: number; y: number } };
 
@@ -27,6 +48,10 @@ export class CanvasDoc {
   cards = this.doc.getMap<CardInstance>("cards");
   wires = this.doc.getMap<Wire>("wires");
   zones = this.doc.getMap<Zone>("zones");
+  /** Traces d'exécution écrites par le serveur : `card:<id>`, `wire:<id>`, `bounds:<id>`. */
+  live = this.doc.getMap<unknown>("live");
+  /** Exécutions du projet, par identifiant. */
+  runs = this.doc.getMap<RunEntry>("runs");
   provider: WebsocketProvider;
   user = localUser();
 
@@ -87,6 +112,19 @@ export function useYMap<T>(map: Y.Map<T>): T[] {
   return useMemo(() => Array.from(map.values()), [map, tick]);
 }
 
+/** Contenu d'une Y.Map sous forme d'objet clé → valeur, mis à jour à chaque changement. */
+export function useYRecord<T>(map: Y.Map<T>): Record<string, T> {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const h = () => setTick((t) => t + 1);
+    map.observe(h);
+    h();
+    return () => map.unobserve(h);
+  }, [map]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => Object.fromEntries(map.entries()) as Record<string, T>, [map, tick]);
+}
+
 export function usePeers(cd: CanvasDoc): Peer[] {
   const aw = cd.provider.awareness;
   const subscribe = useMemo(
@@ -117,6 +155,8 @@ export function useConnected(cd: CanvasDoc): boolean {
   useEffect(() => {
     const h = ({ status }: { status: string }) => setOk(status === "connected");
     cd.provider.on("status", h);
+    // La connexion a pu s'ouvrir avant l'abonnement : on relit l'état.
+    setOk(cd.provider.wsconnected);
     return () => cd.provider.off("status", h);
   }, [cd]);
   return ok;

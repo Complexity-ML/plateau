@@ -104,7 +104,7 @@ a { color: inherit; }
 
 /* ---- Cartes */
 .card {
-  width: 210px; background: #fff; border: 1.5px solid #cfcbbf; border-radius: 14px; padding: 10px 12px;
+  position: relative; width: 210px; background: #fff; border: 1.5px solid #cfcbbf; border-radius: 14px; padding: 10px 12px;
   box-shadow: 0 2px 0 rgba(22, 23, 27, 0.05);
 }
 .card.selected { border-color: var(--ink); box-shadow: 0 0 0 3px rgba(22, 23, 27, 0.12); }
@@ -174,3 +174,44 @@ a { color: inherit; }
 
 /* Les boutons de React Flow gardent leur style d'origine. */
 .react-flow__controls-button { padding: 4px; border: none; border-radius: 0; border-bottom: 1px solid var(--line); }
+
+/* ---------- Exécution */
+.card.st-running { border-color: #2457C5; box-shadow: 0 0 0 3px rgba(36, 87, 197, 0.15); }
+.card.st-ok { border-color: #0B7A5C; }
+.card.st-error, .card.st-incident { border-color: var(--err); box-shadow: 0 0 0 3px rgba(180, 55, 46, 0.15); }
+.card.st-waiting { border-color: #9A6406; box-shadow: 0 0 0 3px rgba(154, 100, 6, 0.18); }
+.card.st-refused, .card.st-stopped { border-color: #8a8a8a; }
+.card-status { margin-top: 8px; font-size: 11.5px; line-height: 1.35; color: var(--muted); max-width: 240px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.card-status strong { color: var(--ink); }
+.card-status.ok strong { color: #0B7A5C; }
+.card-status.error strong, .card-status.incident strong { color: var(--err); }
+.card-status.waiting strong { color: #9A6406; }
+.card-status.running strong { color: #2457C5; }
+.decide { display: flex; gap: 6px; margin-top: 8px; }
+.decide button { padding: 4px 10px; font-size: 12px; }
+.beta-tag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; background: #FBEDEF; color: #B4372E; border-radius: 6px; padding: 1px 5px; vertical-align: middle; }
+.beta-tag.corner { position: absolute; top: -8px; right: 10px; }
+.beta-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+.examples { display: grid; gap: 4px; justify-items: start; }
+button.stop { background: #B4372E; color: #fff; border-color: #B4372E; }
+.zone-right { display: flex; gap: 8px; align-items: center; }
+.zone-right .stop { padding: 3px 9px; font-size: 12px; }
+.zone-summary .health.busy { color: #2457C5; }
+.bounds { margin-top: 8px; display: grid; gap: 5px; }
+.tiers { display: flex; gap: 4px; }
+.tier { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; color: var(--muted); }
+.tier.past { background: var(--soft); }
+.tier.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.bounds-stats { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--muted); }
+.bounds-stats .bad { color: var(--err); font-weight: 600; }
+.bounds-human { font-size: 11.5px; font-weight: 600; color: #9A6406; }
+.last-run { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 6px; }
+.last-run.error, .last-run.incident { border-color: var(--err); }
+.sample { font-family: var(--mono); font-size: 11px; background: var(--soft); border-radius: 8px; padding: 8px; max-height: 220px; overflow: auto; margin: 0; white-space: pre-wrap; word-break: break-word; }
+.history { padding-left: 18px; font-size: 12px; display: grid; gap: 4px; max-height: 240px; overflow: auto; }
+.history .incident, .history .demoted { color: var(--err); }
+.history .promoted { color: #0B7A5C; }
+.sandbox { width: 100%; font-size: 12px; border-collapse: collapse; margin-bottom: 8px; }
+.sandbox td { padding: 3px 0; border-top: 1px solid var(--soft); }
+.sandbox td:nth-child(n+2) { text-align: right; font-family: var(--mono); }
+.inspector > button { margin-top: 8px; }

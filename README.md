@@ -2,7 +2,7 @@
 
 Un seul canevas vivant où l'infrastructure cloud, les workflows d'automatisation et les agents IA sont des **cartes** que l'on pose, relie et déploie. Les cartes se rangent en **zones**, les **fils sont typés** et colorés, et chaque carte affiche son **coût estimé**.
 
-Ce dépôt contient le MVP. Cette première version couvre les semaines 1 à 4 de la feuille de route : le canevas, les cartes, les fils typés, les zones, l'inspecteur, la sauvegarde et la collaboration en temps réel.
+Ce dépôt contient le MVP. Il couvre le canevas (cartes, fils typés, zones, inspecteur, sauvegarde, collaboration en temps réel) et l'**exécution réelle avec Temporal** : on clique sur « Exécuter » et les statuts, les paquets de données et les validations humaines apparaissent en direct sur les cartes. L'**automatisation bornée** est disponible en bêta.
 
 ## Démarrer en une commande (Docker)
 
@@ -10,19 +10,22 @@ Ce dépôt contient le MVP. Cette première version couvre les semaines 1 à 4 d
 docker compose up --build
 ```
 
-Puis ouvrir **http://localhost:8080** et cliquer sur « partir de l'exemple Tri des tickets de support ».
+Puis ouvrir **http://localhost:8080** et partir d'un des deux exemples :
+
+- **Tri des tickets de support** : cliquez sur « ▶ Exécuter ». Le formulaire, la base, l'agent et la condition s'exécutent, puis la carte « Validation remboursement » attend : cliquez sur « Valider » pour que l'email parte (dans la boîte d'envoi, aucun envoi réel).
+- **Nettoyage des ressources orphelines** (bêta) : cliquez sur « ▶ Exécuter ». Les suppressions passent par paliers (1, 1, puis 10, 10, puis tous). Une ressource piégée encore utilisée déclenche un incident : la suite s'arrête et la carte Bornes redescend d'un palier.
 
 | Service    | Adresse                 | Rôle                                                |
 |------------|-------------------------|-----------------------------------------------------|
 | Plateau    | http://localhost:8080   | Serveur Rust : API, synchro Yjs, front compilé      |
 | Postgres   | localhost:5432          | Projets et état des canevas                         |
-| Temporal   | localhost:7233 (UI 8233) | Moteur d'exécution (branché aux semaines 5 à 8)     |
+| Temporal   | localhost:7233 (UI 8233) | Moteur d'exécution durable des flux                 |
 
 Pour tester la collaboration, ouvrez le même projet dans deux navigateurs : curseurs, cartes et réglages se synchronisent en direct.
 
 ## Développer sans Docker
 
-Prérequis : Rust stable, Node 22, et un Postgres (le plus simple : `docker compose up -d postgres`).
+Prérequis : Rust stable, `protoc` (paquet `protobuf-compiler`, pour le SDK Temporal), Node 22, Postgres et Temporal (le plus simple : `docker compose up -d postgres temporal`).
 
 ```bash
 # Terminal 1 : serveur Rust sur :8080
@@ -32,20 +35,22 @@ cargo run -p plateau-server
 cd web && npm install && npm run dev
 ```
 
-Variables utiles : `DATABASE_URL` (défaut `postgres://plateau:plateau@localhost:5432/plateau`), `PLATEAU_ADDR` (défaut `0.0.0.0:8080`), `PLATEAU_WEB_DIR` (dossier du front compilé à servir).
+Variables utiles : `DATABASE_URL` (défaut `postgres://plateau:plateau@localhost:5432/plateau`), `TEMPORAL_ADDRESS` (défaut `localhost:7233`), `PLATEAU_ADDR` (défaut `0.0.0.0:8080`), `PLATEAU_WEB_DIR` (dossier du front compilé à servir).
 
 ## Architecture
 
 ```
 crates/
-  plateau-core/     Rust · catalogue des cartes, types de fils, compatibilité, cartes pont, estimation de coût
-  plateau-server/   Rust · Axum, Postgres (sqlx), salle Yjs par projet (yrs, protocole y-websocket)
+  plateau-core/     Rust · catalogue, types de fils, cartes pont, coût, plan d'exécution, bornes (paliers)
+  plateau-server/   Rust · Axum, Postgres (sqlx), salle Yjs par projet (yrs), worker Temporal (engine/)
 web/                TypeScript · React, React Flow, Yjs
 ```
 
 - **Une seule source de vérité en Rust.** Le catalogue, la compatibilité des fils et les coûts vivent dans `plateau-core`. Le front les lit via l'API, et les types sont générés en TypeScript avec `ts-rs` (`cargo test -p plateau-core` régénère `web/src/types/generated`).
 - **Collaboration.** Le canevas est un document Yjs (maps `cards`, `wires`, `zones`). Le serveur Rust tient une salle par projet, parle le protocole `y-websocket` sur `/ws/{projet}` et sauvegarde l'état dans Postgres toutes les 2 secondes.
 - **Fils typés.** Quatre types : Événement, Fichier, Table, Message d'agent. Relier deux types incompatibles affiche la raison et propose d'insérer la carte qui fait le pont (par exemple Événement → Table : une Base Postgres).
+- **Exécution.** « Exécuter » construit un plan (ordre topologique depuis le déclencheur) et démarre un workflow Temporal écrit en Rust. Chaque carte est une activité. Les statuts, les aperçus de données et les paquets sur les fils sont écrits dans le document Yjs (maps `live` et `runs`), donc tous les navigateurs ouverts les voient en direct. Les validations humaines et le bouton d'arrêt sont des signaux Temporal.
+- **Ce qui est simulé dans le MVP.** Les cartes de code laissent passer les données (le bac à sable arrive ensuite), l'agent est un agent de règles local (pas encore de LLM), Email et Slack écrivent dans une boîte d'envoi au lieu d'envoyer, et les cartes cloud agissent sur un inventaire simulé de 48 ressources.
 - **Zoom sémantique.** Au zoom arrière, chaque zone devient un bloc avec son nombre de cartes et son coût, et les fils entre zones se fondent en faisceaux.
 
 ### API
@@ -58,12 +63,31 @@ web/                TypeScript · React, React Flow, Yjs
 | GET/POST| `/api/projects`                | Lister et créer des projets                  |
 | GET     | `/api/projects/{id}/canvas`    | Instantané JSON du canevas                   |
 | GET     | `/api/projects/{id}/cost?runs=`| Coût estimé par carte, par zone et total     |
-| WS      | `/ws/{id}`                     | Synchro Yjs du canevas                       |
+| PATCH   | `/api/projects/{id}`           | Activer la bêta `{ "betaBounded": true }`    |
+| GET     | `/api/engine`                  | Moteur Temporal connecté ou non              |
+| POST    | `/api/projects/{id}/runs`      | Exécuter `{ "trigger", "payload" }`          |
+| POST    | `/api/projects/{id}/runs/{run}/decision` | Valider ou refuser `{ "cardId", "approved" }` |
+| POST    | `/api/projects/{id}/stop`      | Arrêter le projet ou une zone `{ "zoneId" }` |
+| GET/POST| `/api/projects/{id}/sandbox[/reset]` | Inventaire cloud simulé                |
+| POST    | `/api/projects/{id}/bounds/{carte}/reset` | Remettre une carte Bornes au palier 1 |
+| WS      | `/ws/{id}`                     | Synchro Yjs du canevas et des traces         |
+
+## Automatisation bornée (bêta)
+
+À activer par projet (case « Automatisation bornée » en haut du canevas). Elle ajoute quatre cartes :
+
+- **Inventaire cloud** : liste les ressources (orphelines ou toutes).
+- **Bornes** : fait passer les éléments par paliers, par exemple `1, 10, tous`. Après N séquences réussies d'affilée, le palier s'élargit. Entre deux séquences, Plateau observe quelques secondes.
+- **Commandes cloud** : taguer, arrêter ou supprimer, sans IA, comme une manette.
+- **Vérification** : point d'arrêt après chaque séquence (rien d'utilisé touché, taux d'erreur maximal).
+
+Un incident arrête la suite et, selon le réglage, redescend d'un palier ou repasse en validation humaine. La carte Bornes affiche le palier, le compteur de confiance et les incidents. Chaque zone en cours d'exécution a un bouton « Arrêter ». Les paliers sont fixes dans le MVP.
 
 ## Feuille de route
 
 - [x] **Semaines 1 à 4, le canevas** : cartes, fils typés, zones, inspecteur, sauvegarde, collaboration Yjs, coût estimé.
-- [ ] **Semaines 5 à 8, l'exécution** : Temporal (SDK Rust), cartes de code Python et TypeScript en bac à sable, agent avec garde-fous, paquets et erreurs réels sur les fils. Le bouton « Aperçu du flux » n'est pour l'instant qu'une animation.
+- [x] **Semaines 5 à 8, l'exécution (partie 1)** : workflows Temporal en Rust, statuts et paquets réels sur les fils, validations humaines, bouton d'arrêt, rejeu, automatisation bornée en bêta.
+- [ ] **Semaines 5 à 8, l'exécution (partie 2)** : cartes de code Python et TypeScript en bac à sable, agent LLM avec garde-fous et budget, vrais envois Email et Slack avec identifiants.
 - [ ] **Semaines 9 à 12, le déploiement** : plan OpenTofu piloté par le serveur Rust, écart de coût avant validation, propositions avec rejeu.
 - [ ] Connecteurs MCP avec `rmcp` : Plateau client MCP (outils = cartes) et serveur MCP en lecture.
 - [ ] Phase 2 : moteur de rendu du canevas en Rust/WebAssembly.

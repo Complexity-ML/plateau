@@ -14,6 +14,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - name: protoc (SDK Temporal)
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
       - run: cargo test --workspace
       - run: cargo clippy --workspace -- -D warnings
       - name: Types TypeScript à jour

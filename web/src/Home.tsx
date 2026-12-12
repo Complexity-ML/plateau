@@ -10,10 +10,16 @@ export function Home() {
     api.projects().then(setProjects).catch((e) => setError(String(e)));
   }, []);
 
-  const create = async (n: string, demo = false) => {
+  const create = async (n: string, demo?: "support" | "cleanup") => {
     if (!n.trim()) return;
-    const p = await api.createProject(n.trim());
-    location.hash = `#/p/${p.id}${demo ? "?demo" : ""}`;
+    try {
+      const p = await api.createProject(n.trim());
+      // La démo de nettoyage utilise des cartes bêta : on active la bêta sur ce projet.
+      if (demo === "cleanup") await api.patchProject(p.id, { betaBounded: true });
+      location.hash = `#/p/${p.id}${demo ? `?demo=${demo}` : ""}`;
+    } catch (e) {
+      setError(String(e));
+    }
   };
 
   return (
@@ -39,9 +45,14 @@ export function Home() {
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom du projet" maxLength={120} />
           <button type="submit" className="primary">Créer</button>
         </form>
-        <button className="ghost" onClick={() => create("Tri des tickets de support", true)}>
-          Ou partir de l'exemple « Tri des tickets de support »
-        </button>
+        <div className="examples">
+          <button className="ghost" onClick={() => create("Tri des tickets de support", "support")}>
+            Exemple « Tri des tickets de support »
+          </button>
+          <button className="ghost" onClick={() => create("Nettoyage des ressources orphelines", "cleanup")}>
+            Exemple « Nettoyage des ressources orphelines » <span className="beta-tag">bêta</span>
+          </button>
+        </div>
       </section>
 
       <section className="home-card">

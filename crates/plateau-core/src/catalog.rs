@@ -16,9 +16,21 @@ pub enum CardFamily {
     Agent,
     Logic,
     Output,
+    /// Automatisation bornée (bêta, activée projet par projet).
+    Automation,
 }
 
 impl CardFamily {
+    pub const ALL: [CardFamily; 7] = [
+        CardFamily::Trigger,
+        CardFamily::Data,
+        CardFamily::Compute,
+        CardFamily::Agent,
+        CardFamily::Logic,
+        CardFamily::Output,
+        CardFamily::Automation,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             CardFamily::Trigger => "Déclencheurs",
@@ -27,6 +39,7 @@ impl CardFamily {
             CardFamily::Agent => "Agents",
             CardFamily::Logic => "Logique",
             CardFamily::Output => "Sorties",
+            CardFamily::Automation => "Automatisation (bêta)",
         }
     }
 }
@@ -93,6 +106,8 @@ pub struct CardKind {
     pub cost: CostModel,
     /// La carte écrit vers l'extérieur (paiement, envoi, suppression) : approbation par défaut.
     pub writes_externally: bool,
+    /// Carte en bêta : visible seulement si la bêta est activée sur le projet.
+    pub beta: bool,
 }
 
 fn port(id: &str, label: &str, t: PortType) -> PortSpec {
@@ -135,6 +150,7 @@ fn card(
         config,
         cost,
         writes_externally,
+        beta: family == CardFamily::Automation,
     }
 }
 
@@ -245,6 +261,44 @@ pub fn catalog() -> Vec<CardKind> {
             vec![port("in", "Message", Message)], vec![],
             vec![field("channel", "Canal", ConfigFieldKind::Text, json!("#support"))],
             free, true),
+        // ---- Automatisation bornée (bêta)
+        card("cloud_inventory", Automation, "Inventaire cloud", "Liste les ressources cloud du projet (bac à sable de démonstration pour la bêta).", "search",
+            vec![port("in", "Déclencher", Event)], vec![port("out", "Ressources", Table)],
+            vec![field("filter", "Ressources", select(vec![
+                opt("orphans", "Orphelines (sans propriétaire ni usage récent)", None, None),
+                opt("all", "Toutes", None, None),
+            ]), json!("orphans"))],
+            free, false),
+        card("cloud_commands", Automation, "Commandes cloud", "Carte de commandes sans IA : taguer, arrêter ou supprimer les ressources reçues.", "tool",
+            vec![port("in", "Cibles", Table)], vec![port("out", "Résultats", Table)],
+            vec![field("command", "Commande", select(vec![
+                opt("tag", "Taguer « à supprimer »", None, None),
+                opt("stop", "Arrêter", None, None),
+                opt("delete", "Supprimer", None, None),
+            ]), json!("delete"))],
+            free, true),
+        card("bounds", Automation, "Bornes", "Fait passer les éléments par paliers (1, puis 10, puis tous) qui s'élargissent avec les succès.", "lock",
+            vec![port("in", "Éléments", Table)], vec![port("out", "Palier", Table)],
+            vec![
+                field("tiers", "Paliers", ConfigFieldKind::Text, json!("1, 10, tous")),
+                field("promote_after", "Succès d'affilée pour monter", ConfigFieldKind::Number, json!(2)),
+                field("observe_secs", "Observation entre deux séquences (s)", ConfigFieldKind::Number, json!(3)),
+                field("on_incident", "En cas d'incident", select(vec![
+                    opt("demote", "Redescendre d'un palier", None, None),
+                    opt("human_approval", "Repasser en validation humaine", None, None),
+                ]), json!("demote")),
+            ],
+            free, false),
+        card("verify", Automation, "Vérification", "Point d'arrêt : contrôle chaque séquence et déclenche un incident si un seuil est dépassé.", "search",
+            vec![port("in", "Résultats", Table)], vec![port("out", "Rapport", Message)],
+            vec![
+                field("check", "Contrôle", select(vec![
+                    opt("no_in_use", "Aucune ressource encore utilisée n'a été touchée", None, None),
+                    opt("error_rate", "Taux d'erreur maximal", None, None),
+                ]), json!("no_in_use")),
+                field("max_error_pct", "Taux d'erreur maximal (%)", ConfigFieldKind::Number, json!(0)),
+            ],
+            free, false),
     ]
 }
 

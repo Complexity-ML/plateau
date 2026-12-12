@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{db, snapshot, AppState};
+use crate::{db, engine, snapshot, AppState};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -17,7 +17,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/catalog", get(catalog))
         .route("/api/wires/check", get(check_wire))
         .route("/api/projects", get(list_projects).post(create_project))
-        .route("/api/projects/{id}", get(get_project))
+        .route("/api/engine", get(engine_status))
+        .route("/api/projects/{id}", get(get_project).patch(patch_project))
+        .route("/api/projects/{id}/runs", axum::routing::post(start_run))
+        .route("/api/projects/{id}/runs/{run}/decision", axum::routing::post(decide))
+        .route("/api/projects/{id}/stop", axum::routing::post(stop_runs))
+        .route("/api/projects/{id}/sandbox", get(sandbox))
+        .route("/api/projects/{id}/sandbox/reset", axum::routing::post(reset_sandbox))
+        .route("/api/projects/{id}/bounds/{card}/reset", axum::routing::post(reset_bounds))
         .route("/api/projects/{id}/canvas", get(canvas))
         .route("/api/projects/{id}/cost", get(cost))
         .route("/ws/{id}", get(ws))
@@ -51,15 +58,8 @@ async fn catalog() -> Json<serde_json::Value> {
         .iter()
         .map(|t| json!({ "id": t, "label": t.label(), "color": t.color() }))
         .collect();
-    let families: Vec<_> = [
-        plateau_core::CardFamily::Trigger,
-        plateau_core::CardFamily::Data,
-        plateau_core::CardFamily::Compute,
-        plateau_core::CardFamily::Agent,
-        plateau_core::CardFamily::Logic,
-        plateau_core::CardFamily::Output,
-    ]
-    .iter()
+    let families: Vec<_> = plateau_core::CardFamily::ALL
+        .iter()
     .map(|f| json!({ "id": f, "label": f.label() }))
     .collect();
     Json(json!({ "cards": plateau_core::catalog(), "portTypes": port_types, "families": families }))
@@ -123,4 +123,117 @@ async fn ws(State(s): State<AppState>, Path(id): Path<Uuid>, upgrade: WebSocketU
     let room = s.rooms.get(id).await?;
     let rooms = s.rooms.clone();
     Ok(upgrade.on_upgrade(move |socket| async move { rooms.serve(room, socket).await }))
+}
+
+// ---------------------------------------------------------------- exécution
+
+async fn engine_status(State(s): State<AppState>) -> Json<serde_json::Value> {
+    Json(json!({ "ready": s.engine.ready().await }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PatchProject {
+    beta_bounded: Option<bool>,
+}
+
+async fn patch_project(State(s): State<AppState>, Path(id): Path<Uuid>, Json(body): Json<PatchProject>) -> ApiResult<Json<db::Project>> {
+    require_project(&s, id).await?;
+    if let Some(on) = body.beta_bounded {
+        db::set_beta(&s.db, id, on).await?;
+    }
+    Ok(Json(require_project(&s, id).await?))
+}
+
+#[derive(Deserialize)]
+struct StartRun {
+    trigger: String,
+    #[serde(default)]
+    payload: serde_json::Value,
+}
+
+async fn start_run(State(s): State<AppState>, Path(id): Path<Uuid>, Json(body): Json<StartRun>) -> ApiResult<Json<serde_json::Value>> {
+    let project = require_project(&s, id).await?;
+    if !s.engine.ready().await {
+        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "Le moteur d'exécution (Temporal) n'est pas connecté.".into()));
+    }
+    let room = s.rooms.get(id).await?;
+    let canvas = room.with_doc(snapshot::canvas);
+    let plan = engine::build(&canvas, &body.trigger).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    if engine::uses_beta(&plan) && !project.beta_bounded {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Ce flux utilise l'automatisation bornée : activez la bêta sur le projet d'abord.".into(),
+        ));
+    }
+    let zone = canvas.cards.iter().find(|c| c.id == body.trigger).and_then(|c| c.zone_id.clone());
+    let run_id = engine::new_run_id();
+    let run_uuid: Uuid = run_id.parse()?;
+    let workflow_id = format!("plateau-{run_id}");
+    db::insert_run(&s.db, run_uuid, id, &workflow_id, &body.trigger, zone.as_deref()).await?;
+    engine::live::write(&s.rooms, id, vec![("runs", run_id.clone(), engine::run_entry(&body.trigger, zone.as_deref(), &workflow_id, &body.payload))]).await?;
+    let roles = engine::roles(&plan);
+    let input = engine::workflow::RunInput { project: id, run_id: run_id.clone(), plan, payload: body.payload, roles };
+    if let Err(e) = s.engine.start(input).await {
+        tracing::error!(error = %e, "démarrage du workflow");
+        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, format!("Impossible de démarrer l'exécution : {e}")));
+    }
+    Ok(Json(json!({ "runId": run_id, "workflowId": workflow_id })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DecisionBody {
+    card_id: String,
+    approved: bool,
+}
+
+async fn decide(
+    State(s): State<AppState>,
+    Path((id, run)): Path<(Uuid, Uuid)>,
+    Json(body): Json<DecisionBody>,
+) -> ApiResult<StatusCode> {
+    let wf = db::run_workflow(&s.db, id, run).await?.ok_or(ApiError(StatusCode::NOT_FOUND, "exécution introuvable".into()))?;
+    s.engine.decide(&wf, &body.card_id, body.approved).await.map_err(|e| ApiError(StatusCode::SERVICE_UNAVAILABLE, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct StopBody {
+    zone_id: Option<String>,
+}
+
+/// Bouton d'arrêt : coupe toutes les séquences en cours du projet ou d'une zone.
+async fn stop_runs(State(s): State<AppState>, Path(id): Path<Uuid>, body: Option<Json<StopBody>>) -> ApiResult<Json<serde_json::Value>> {
+    require_project(&s, id).await?;
+    let zone = body.and_then(|b| b.0.zone_id);
+    let runs = db::running_runs(&s.db, id, zone.as_deref()).await?;
+    let mut stopped = 0;
+    for (_, wf) in &runs {
+        match s.engine.stop(wf, "avec le bouton d'arrêt").await {
+            Ok(()) => stopped += 1,
+            Err(e) => tracing::warn!(error = %e, workflow = %wf, "arrêt"),
+        }
+    }
+    Ok(Json(json!({ "stopped": stopped })))
+}
+
+async fn sandbox(State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<serde_json::Value>> {
+    require_project(&s, id).await?;
+    engine::cards::seed_sandbox(&s.db, id).await?;
+    Ok(Json(engine::cards::sandbox_summary(&s.db, id).await?))
+}
+
+async fn reset_sandbox(State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<serde_json::Value>> {
+    require_project(&s, id).await?;
+    engine::cards::reset_sandbox(&s.db, id).await?;
+    Ok(Json(engine::cards::sandbox_summary(&s.db, id).await?))
+}
+
+async fn reset_bounds(State(s): State<AppState>, Path((id, card)): Path<(Uuid, String)>) -> ApiResult<StatusCode> {
+    require_project(&s, id).await?;
+    sqlx::query("DELETE FROM bounds_state WHERE project_id = $1 AND card_id = $2").bind(id).bind(&card).execute(&s.db).await?;
+    engine::live::write(&s.rooms, id, vec![("live", format!("bounds:{card}"), serde_json::Value::Null)]).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

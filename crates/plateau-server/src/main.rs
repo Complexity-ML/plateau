@@ -2,6 +2,7 @@
 
 mod api;
 mod db;
+mod engine;
 mod rooms;
 mod snapshot;
 
@@ -19,6 +20,7 @@ use tracing_subscriber::EnvFilter;
 pub struct AppState {
     pub db: sqlx::PgPool,
     pub rooms: Arc<rooms::Rooms>,
+    pub engine: Arc<engine::Engine>,
 }
 
 #[tokio::main]
@@ -32,7 +34,10 @@ async fn main() -> anyhow::Result<()> {
     let addr: SocketAddr = std::env::var("PLATEAU_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into()).parse()?;
 
     let db = db::connect(&database_url).await.context("connexion à Postgres")?;
-    let state = AppState { db: db.clone(), rooms: Arc::new(rooms::Rooms::new(db)) };
+    let rooms = Arc::new(rooms::Rooms::new(db.clone()));
+    let engine = Arc::new(engine::Engine::default());
+    engine.spawn(db.clone(), rooms.clone());
+    let state = AppState { db, rooms, engine };
 
     let mut app = Router::new()
         .merge(api::router())

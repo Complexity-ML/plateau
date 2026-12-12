@@ -1,0 +1,67 @@
+//! Traces d'exécution renvoyées sur le canevas : on les écrit dans le document Yjs du
+//! projet (maps `live` et `runs`), donc tous les onglets ouverts les voient en direct.
+
+use serde_json::{json, Value};
+use uuid::Uuid;
+use yrs::{Any, Map, Transact};
+
+use crate::rooms::Rooms;
+
+pub fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as f64)
+        .unwrap_or(0.0)
+}
+
+/// Écrit plusieurs entrées `(map, clé, valeur)` dans une seule transaction Yjs.
+pub async fn write(rooms: &Rooms, project: Uuid, entries: Vec<(&'static str, String, Value)>) -> anyhow::Result<()> {
+    let room = rooms.get(project).await?;
+    room.with_doc(|doc| {
+        // Les maps racine sont prises AVANT la transaction d'écriture.
+        let maps: Vec<_> = entries.iter().map(|(m, _, _)| doc.get_or_insert_map(*m)).collect();
+        let mut txn = doc.transact_mut();
+        for ((_, key, value), map) in entries.iter().zip(maps) {
+            let any = Any::from_json(&value.to_string()).unwrap_or(Any::Null);
+            map.insert(&mut txn, key.as_str(), any);
+        }
+    });
+    Ok(())
+}
+
+/// Aperçu court d'une valeur, pour l'afficher sur un fil ou une carte.
+pub fn sample(v: &Value) -> Value {
+    match v {
+        Value::Array(items) => json!({ "count": items.len(), "first": items.first().map(trim) }),
+        other => trim(other),
+    }
+}
+
+fn trim(v: &Value) -> Value {
+    let s = v.to_string();
+    if s.len() <= 400 {
+        v.clone()
+    } else {
+        Value::String(format!("{}…", s.chars().take(400).collect::<String>()))
+    }
+}
+
+pub fn card_entry(card: &str, run: &str, status: &str, message: &str, out: Option<&Value>) -> (&'static str, String, Value) {
+    (
+        "live",
+        format!("card:{card}"),
+        json!({ "status": status, "message": message, "runId": run, "at": now_ms(), "sample": out.map(sample) }),
+    )
+}
+
+pub fn wire_entry(wire: &str, run: &str, value: &Value, count: u64) -> (&'static str, String, Value) {
+    let items = match value {
+        Value::Array(a) => a.len(),
+        _ => 1,
+    };
+    (
+        "live",
+        format!("wire:{wire}"),
+        json!({ "runId": run, "at": now_ms(), "items": items, "count": count, "sample": sample(value) }),
+    )
+}

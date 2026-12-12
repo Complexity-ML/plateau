@@ -11,4 +11,8 @@ export type CardKind = { id: string, family: CardFamily, label: string, descript
 /**
  * La carte écrit vers l'extérieur (paiement, envoi, suppression) : approbation par défaut.
  */
-writes_externally: boolean, };
+writes_externally: boolean, 
+/**
+ * Carte en bêta : visible seulement si la bêta est activée sur le projet.
+ */
+beta: boolean, };

@@ -10,6 +10,10 @@ const PATHS: Record<string, string> = {
   tool: "M14.5 6.5l3-3a4.5 4.5 0 0 1-6 6L5 16a2 2 0 1 0 3 3l6.5-6.5a4.5 4.5 0 0 1 6-6l-3 3z",
   queue: "M4 6h16M4 12h16M4 18h10",
   api: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5",
+  check: "M4 12l5 5L20 6",
+  play: "M7 4l13 8-13 8z",
+  stop: "M6 6h12v12H6z",
   lock: "M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3",
 };
 
@@ -28,4 +32,5 @@ export const FAMILY_COLOR: Record<string, string> = {
   agent: "#6A3FC4",
   logic: "#5E6068",
   output: "#0B7A5C",
+  automation: "#B4372E",
 };

@@ -11,6 +11,8 @@ RUN npm run build
 
 # ---- Serveur (Rust / Axum)
 FROM rust:1-slim-bookworm AS server
+# protoc : nécessaire au SDK Temporal (protos gRPC compilés à la construction).
+RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo

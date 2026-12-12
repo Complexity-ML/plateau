@@ -15,8 +15,8 @@ import {
   type NodeChangeset,
 } from "@xyflow/react";
 import { api, euro, type Catalog, type Project } from "./api";
-import { CanvasDoc, newId, useConnected, usePeers, useYMap } from "./collab";
-import { seedDemo } from "./demo";
+import { CanvasDoc, newId, useConnected, usePeers, useYMap, useYRecord, type BoundsLive, type CardLive, type RunEntry, type WireLive } from "./collab";
+import { payloadOf, seedCleanup, seedDemo } from "./demo";
 import { TypedEdgeView, type TypedEdge } from "./edges";
 import { FAMILY_COLOR, Icon } from "./icons";
 import { CardInspector, ZoneInspector } from "./Inspector";
@@ -28,6 +28,8 @@ import type { Zone } from "./types/generated/Zone";
 
 /** En dessous de ce zoom, le canevas passe au niveau « Zones ». */
 const ZONES_LEVEL_ZOOM = 0.4;
+/** Durée pendant laquelle un fil montre ses paquets après le passage de données. */
+const PACKET_MS = 2600;
 
 const nodeTypes = { card: CardNodeView, zone: ZoneNodeView };
 const edgeTypes = { typed: TypedEdgeView };
@@ -52,9 +54,10 @@ export function Editor({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     const doc = new CanvasDoc(projectId);
-    if (location.hash.includes("?demo")) {
+    const demo = location.hash.match(/\?demo(?:=(\w+))?/);
+    if (demo) {
       doc.provider.once("sync", (synced: boolean) => {
-        if (synced && doc.cards.size === 0) seedDemo(doc);
+        if (synced && doc.cards.size === 0) (demo[1] === "cleanup" ? seedCleanup : seedDemo)(doc);
         history.replaceState(null, "", `#/p/${projectId}`);
       });
     }
@@ -66,25 +69,101 @@ export function Editor({ projectId }: { projectId: string }) {
   if (!catalog || !project || !cd) return <div className="loading">Chargement du canevas…</div>;
   return (
     <ReactFlowProvider>
-      <Canvas cd={cd} catalog={catalog} project={project} />
+      <Canvas cd={cd} catalog={catalog} project={project} setProject={setProject} />
     </ReactFlowProvider>
   );
 }
 
-function Canvas({ cd, catalog, project }: { cd: CanvasDoc; catalog: Catalog; project: Project }) {
+function Canvas({
+  cd,
+  catalog,
+  project,
+  setProject,
+}: {
+  cd: CanvasDoc;
+  catalog: Catalog;
+  project: Project;
+  setProject: (p: Project) => void;
+}) {
   const cards = useYMap(cd.cards);
   const wires = useYMap(cd.wires);
   const zones = useYMap(cd.zones);
+  const live = useYRecord(cd.live);
+  const runsLive = useYRecord(cd.runs);
   const peers = usePeers(cd);
   const connected = useConnected(cd);
   const rf = useReactFlow<AnyNode, TypedEdge>();
   const { zoom } = useViewport();
   const level: "zones" | "cards" = zoom < ZONES_LEVEL_ZOOM ? "zones" : "cards";
 
-  const [live, setLive] = useState(false);
   const [runs, setRuns] = useState(10_000);
   const [cost, setCost] = useState<CostEstimate | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
+
+  // ---- Exécution : horloge locale pour faire vivre les paquets sur les fils.
+  const [now, setNow] = useState(() => Date.now());
+  const lastPacket = useMemo(() => {
+    let m = 0;
+    for (const [k, v] of Object.entries(live)) if (k.startsWith("wire:") && v) m = Math.max(m, (v as WireLive).at);
+    return m;
+  }, [live]);
+  useEffect(() => {
+    if (Date.now() - lastPacket > PACKET_MS) return;
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, [lastPacket, now]);
+
+  const [engineReady, setEngineReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    api.engine().then((e) => setEngineReady(e.ready)).catch(() => setEngineReady(false));
+  }, []);
+
+  const activeRuns = useMemo(
+    () => Object.entries(runsLive).filter(([, r]) => r && (r as RunEntry).status === "running") as [string, RunEntry][],
+    [runsLive],
+  );
+  const runningZones = useMemo(() => new Set(activeRuns.map(([, r]) => r.zoneId).filter(Boolean) as string[]), [activeRuns]);
+
+  const fail = useCallback((e: unknown) => setToast({ text: e instanceof Error ? e.message : String(e) }), []);
+
+  const run = useCallback(
+    async (triggerId: string) => {
+      const card = cd.cards.get(triggerId);
+      if (!card) return;
+      let payload: unknown;
+      try {
+        payload = payloadOf(card);
+      } catch {
+        setToast({ text: "Les données d'essai du déclencheur ne sont pas du JSON valide." });
+        return;
+      }
+      // On efface les traces de l'exécution précédente (les bornes gardent leur état).
+      cd.transact(() => {
+        for (const k of Array.from(cd.live.keys())) if (k.startsWith("card:") || k.startsWith("wire:")) cd.live.delete(k);
+      });
+      try {
+        await api.startRun(project.id, triggerId, payload);
+        setToast(null);
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [cd, project.id, fail],
+  );
+
+  const decide = useCallback(
+    (cardId: string, runId: string, approved: boolean) => api.decide(project.id, runId, cardId, approved).catch(fail),
+    [project.id, fail],
+  );
+  const stop = useCallback((zoneId?: string) => api.stop(project.id, zoneId).catch(fail), [project.id, fail]);
+
+  const toggleBeta = async () => {
+    try {
+      setProject(await api.patchProject(project.id, { betaBounded: !project.betaBounded }));
+    } catch (e) {
+      fail(e);
+    }
+  };
 
   const kindOf = useCallback((id: string) => catalog.cards.find((c) => c.id === id), [catalog]);
   const portType = useCallback(
@@ -135,7 +214,15 @@ function Canvas({ cd, catalog, project }: { cd: CanvasDoc; catalog: Catalog; pro
         height: z.height,
         zIndex: -1,
         dragHandle: level === "cards" ? ".zone-head" : undefined,
-        data: { zone: z, summary: level === "zones", cost: cost?.perZone[z.id], count: zoneCount[z.id] ?? 0, onResize: onZoneResize },
+        data: {
+          zone: z,
+          summary: level === "zones",
+          cost: cost?.perZone[z.id],
+          count: zoneCount[z.id] ?? 0,
+          running: runningZones.has(z.id),
+          onStop: stop,
+          onResize: onZoneResize,
+        },
       }));
       const cardNodes: CardNode[] = cards.flatMap((c) => {
         const kind = kindOf(c.kind);
@@ -146,17 +233,29 @@ function Canvas({ cd, catalog, project }: { cd: CanvasDoc; catalog: Catalog; pro
             type: "card" as const,
             position: { x: c.x, y: c.y },
             hidden: level === "zones" && !!c.zoneId,
-            data: { card: c, kind, cost: cost?.perCard[c.id], portColor: catalog.portTypes },
+            data: {
+              card: c,
+              kind,
+              cost: cost?.perCard[c.id],
+              portColor: catalog.portTypes,
+              live: (live[`card:${c.id}`] ?? undefined) as CardLive | undefined,
+              bounds: (live[`bounds:${c.id}`] ?? undefined) as BoundsLive | undefined,
+              onDecide: decide,
+            },
           },
         ];
       });
       return [...zoneNodes, ...cardNodes].map(keep);
     });
-  }, [cards, zones, level, cost, zoneCount, kindOf, catalog, onZoneResize]);
+  }, [cards, zones, level, cost, zoneCount, kindOf, catalog, onZoneResize, live, decide, runningZones, stop]);
 
   // ---- Fils : au niveau Zones, les fils entre zones se fondent en un faisceau.
   const [selectedEdges, setSelectedEdges] = useState<Set<string>>(new Set());
   const edges: TypedEdge[] = useMemo(() => {
+    const packet = (id: string) => {
+      const l = live[`wire:${id}`] as WireLive | undefined;
+      return l && now - l.at < PACKET_MS ? l : undefined;
+    };
     if (level === "cards") {
       return wires.map((w) => ({
         id: w.id,
@@ -166,7 +265,7 @@ function Canvas({ cd, catalog, project }: { cd: CanvasDoc; catalog: Catalog; pro
         target: w.target,
         targetHandle: w.targetPort,
         selected: selectedEdges.has(w.id),
-        data: { color: colorOf(portType(w.source, w.sourcePort, "out")), live },
+        data: { color: colorOf(portType(w.source, w.sourcePort, "out")), live: !!packet(w.id), items: packet(w.id)?.items },
       }));
     }
     const zoneOf = new Map(cards.map((c) => [c.id, c.zoneId]));
@@ -181,6 +280,7 @@ function Canvas({ cd, catalog, project }: { cd: CanvasDoc; catalog: Catalog; pro
       const b = bundles.get(key);
       if (b) {
         b.data!.bundle! += 1;
+        if (packet(w.id)) b.data!.live = true;
         continue;
       }
       bundles.set(key, {
@@ -191,11 +291,11 @@ function Canvas({ cd, catalog, project }: { cd: CanvasDoc; catalog: Catalog; pro
         target: t,
         targetHandle: zt ? "in" : w.targetPort,
         selectable: false,
-        data: { color: colorOf(portType(w.source, w.sourcePort, "out")), live, bundle: 1 },
+        data: { color: colorOf(portType(w.source, w.sourcePort, "out")), live: !!packet(w.id), bundle: 1 },
       });
     }
     return [...bundles.values()];
-  }, [level, wires, cards, selectedEdges, live, colorOf, portType]);
+  }, [level, wires, cards, selectedEdges, live, now, colorOf, portType]);
 
   // ---- Changements venant de React Flow -> document Yjs.
   const onNodesChange = useCallback(
@@ -381,8 +481,27 @@ function Canvas({ cd, catalog, project }: { cd: CanvasDoc; catalog: Catalog; pro
           <span className="muted small">Coût estimé</span>
           <strong>≈ {cost ? euro(cost.totalMonthlyEur) : "…"}/mois</strong>
         </div>
-        <button className={live ? "primary" : ""} onClick={() => setLive((v) => !v)} title="Animation de démonstration : l'exécution réelle arrive avec Temporal">
-          {live ? "Arrêter l'aperçu" : "Aperçu du flux"}
+        <label className="beta-toggle" title="Cartes de commande, Bornes et Vérification : séquences validées par paliers">
+          <input type="checkbox" checked={project.betaBounded} onChange={toggleBeta} />
+          Automatisation bornée <span className="beta-tag">bêta</span>
+        </label>
+        {activeRuns.length > 0 && (
+          <button className="stop" onClick={() => stop()} title="Arrêter toutes les exécutions en cours du projet">
+            ■ Tout arrêter ({activeRuns.length})
+          </button>
+        )}
+        <button
+          className="primary"
+          disabled={engineReady === false}
+          onClick={() => {
+            const triggers = cards.filter((c) => kindOf(c.kind)?.family === "trigger");
+            const chosen = selectedCard && kindOf(selectedCard.kind)?.family === "trigger" ? selectedCard : triggers.length === 1 ? triggers[0] : undefined;
+            if (chosen) run(chosen.id);
+            else setToast({ text: triggers.length ? "Sélectionnez le déclencheur à exécuter." : "Ajoutez un déclencheur pour exécuter le flux." });
+          }}
+          title={engineReady === false ? "Le moteur d'exécution (Temporal) n'est pas connecté" : "Exécuter le flux depuis le déclencheur"}
+        >
+          ▶ Exécuter
         </button>
         <button className="primary" disabled title="Plan de déploiement OpenTofu : semaines 9 à 12">
           Déployer
@@ -394,13 +513,15 @@ function Canvas({ cd, catalog, project }: { cd: CanvasDoc; catalog: Catalog; pro
           <button className="add-zone" onClick={addZone}>
             + Zone
           </button>
-          {catalog.families.map((f) => (
+          {catalog.families
+            .filter((f) => project.betaBounded || !catalog.cards.some((c) => c.family === f.id && c.beta))
+            .map((f) => (
             <div key={f.id} className="family">
               <div className="family-label" style={{ color: FAMILY_COLOR[f.id] }}>
                 {f.label}
               </div>
               {catalog.cards
-                .filter((c) => c.family === f.id)
+                .filter((c) => c.family === f.id && (project.betaBounded || !c.beta))
                 .map((c) => (
                   <button key={c.id} className="palette-item" onClick={() => addCard(c.id)} title={c.description}>
                     <span className="card-icon" style={{ background: FAMILY_COLOR[c.family] }}>
@@ -436,6 +557,8 @@ function Canvas({ cd, catalog, project }: { cd: CanvasDoc; catalog: Catalog; pro
             minZoom={0.15}
             maxZoom={2}
             deleteKeyCode={["Backspace", "Delete"]}
+            // Une zone sélectionnée ne doit pas passer au-dessus de ses cartes.
+            elevateNodesOnSelect={false}
           >
             <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} color="#D6D2C6" />
             <Controls showInteractive={false} />
@@ -471,7 +594,20 @@ function Canvas({ cd, catalog, project }: { cd: CanvasDoc; catalog: Catalog; pro
           )}
         </div>
 
-        {selectedCard && <CardInspector cd={cd} card={selectedCard} catalog={catalog} cost={cost?.perCard[selectedCard.id]} />}
+        {selectedCard && (
+          <CardInspector
+            cd={cd}
+            card={selectedCard}
+            catalog={catalog}
+            cost={cost?.perCard[selectedCard.id]}
+            projectId={project.id}
+            live={live[`card:${selectedCard.id}`] as CardLive | undefined}
+            bounds={live[`bounds:${selectedCard.id}`] as BoundsLive | undefined}
+            run={live[`card:${selectedCard.id}`] ? runsLive[(live[`card:${selectedCard.id}`] as CardLive).runId] : undefined}
+            onRun={run}
+            onError={fail}
+          />
+        )}
         {selectedZone && (
           <ZoneInspector cd={cd} zone={selectedZone} cost={cost?.perZone[selectedZone.id]} count={zoneCount[selectedZone.id] ?? 0} />
         )}

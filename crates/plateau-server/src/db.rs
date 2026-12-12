@@ -16,14 +16,53 @@ pub struct Project {
     pub id: Uuid,
     pub name: String,
     pub created_at: DateTime<Utc>,
+    /// Bêta « automatisation bornée » activée sur ce projet.
+    pub beta_bounded: bool,
 }
 
 fn project_from_row(r: sqlx::postgres::PgRow) -> Result<Project, sqlx::Error> {
-    Ok(Project { id: r.try_get("id")?, name: r.try_get("name")?, created_at: r.try_get("created_at")? })
+    Ok(Project {
+        id: r.try_get("id")?,
+        name: r.try_get("name")?,
+        created_at: r.try_get("created_at")?,
+        beta_bounded: r.try_get("beta_bounded")?,
+    })
+}
+
+pub async fn set_beta(db: &PgPool, id: Uuid, on: bool) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE projects SET beta_bounded = $2 WHERE id = $1").bind(id).bind(on).execute(db).await?;
+    Ok(())
+}
+
+pub async fn insert_run(db: &PgPool, id: Uuid, project: Uuid, workflow_id: &str, trigger: &str, zone: Option<&str>) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO runs (id, project_id, workflow_id, trigger_card, zone_id, status) VALUES ($1, $2, $3, $4, $5, 'running')")
+        .bind(id)
+        .bind(project)
+        .bind(workflow_id)
+        .bind(trigger)
+        .bind(zone)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Exécutions en cours d'un projet (éventuellement limitées à une zone) : (id, workflow_id).
+pub async fn running_runs(db: &PgPool, project: Uuid, zone: Option<&str>) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, workflow_id FROM runs WHERE project_id = $1 AND status = 'running' AND ($2::text IS NULL OR zone_id = $2)",
+    )
+    .bind(project)
+    .bind(zone)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn run_workflow(db: &PgPool, project: Uuid, run: Uuid) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT workflow_id FROM runs WHERE project_id = $1 AND id = $2").bind(project).bind(run).fetch_optional(db).await
 }
 
 pub async fn list_projects(db: &PgPool) -> Result<Vec<Project>, sqlx::Error> {
-    sqlx::query("SELECT id, name, created_at FROM projects ORDER BY created_at")
+    sqlx::query("SELECT id, name, created_at, beta_bounded FROM projects ORDER BY created_at")
         .fetch_all(db)
         .await?
         .into_iter()
@@ -32,7 +71,7 @@ pub async fn list_projects(db: &PgPool) -> Result<Vec<Project>, sqlx::Error> {
 }
 
 pub async fn get_project(db: &PgPool, id: Uuid) -> Result<Option<Project>, sqlx::Error> {
-    sqlx::query("SELECT id, name, created_at FROM projects WHERE id = $1")
+    sqlx::query("SELECT id, name, created_at, beta_bounded FROM projects WHERE id = $1")
         .bind(id)
         .fetch_optional(db)
         .await?
@@ -41,7 +80,7 @@ pub async fn get_project(db: &PgPool, id: Uuid) -> Result<Option<Project>, sqlx:
 }
 
 pub async fn create_project(db: &PgPool, name: &str) -> Result<Project, sqlx::Error> {
-    let r = sqlx::query("INSERT INTO projects (id, name) VALUES ($1, $2) RETURNING id, name, created_at")
+    let r = sqlx::query("INSERT INTO projects (id, name) VALUES ($1, $2) RETURNING id, name, created_at, beta_bounded")
         .bind(Uuid::new_v4())
         .bind(name)
         .fetch_one(db)

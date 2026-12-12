@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
-fn decode(kind: &str, body: &[u8]) -> ApiResult<Value> {
+pub fn decode(kind: &str, body: &[u8]) -> ApiResult<Value> {
     let bad = || {
         ApiError(
             StatusCode::BAD_REQUEST,

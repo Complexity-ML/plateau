@@ -15,6 +15,7 @@ mod rooms;
 mod quality;
 mod secrets;
 mod services;
+mod triggers;
 mod snapshot;
 mod teams;
 
@@ -55,6 +56,7 @@ async fn main() -> anyhow::Result<()> {
     let auth = Arc::new(auth::AuthConfig::from_env());
     tracing::info!(url = %auth.mcp_url(), "serveur MCP (connecteur Claude / ChatGPT)");
     let state = AppState { db, rooms, engine, auth };
+    triggers::start(state.clone());
 
     // Serveur MCP : jeton OAuth obligatoire, sinon 401 qui pointe vers la découverte.
     let mcp = Router::new()
@@ -68,6 +70,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(invitations::router())
         .merge(environments::router())
         .merge(services::router())
+        .merge(triggers::router())
         .merge(accounts::router())
         .layer(axum::middleware::from_fn_with_state(state.clone(), accounts::guard));
 

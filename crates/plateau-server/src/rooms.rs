@@ -216,6 +216,10 @@ fn spawn_saver(db: PgPool, room: std::sync::Weak<Room>) {
             let Some(room) = room.upgrade() else { break };
             if room.dirty.swap(false, Ordering::Relaxed) {
                 let state = room.encode_state();
+                let canvas = room.with_doc(crate::snapshot::canvas);
+                if let Err(e) = crate::triggers::sync(&db, room.project, &canvas).await {
+                    tracing::warn!(?e, project = %room.project, "horaires du canevas");
+                }
                 if let Err(e) = crate::db::save_doc(&db, room.project, &state).await {
                     tracing::error!(?e, project = %room.project, "sauvegarde du canevas");
                     room.dirty.store(true, Ordering::Relaxed);

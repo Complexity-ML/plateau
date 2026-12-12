@@ -29,6 +29,8 @@ fn binding(item: &Value, callable: bool) -> (&'static str, &'static str) {
 pub fn builtins(beta: bool) -> Vec<&'static str> {
     let mut ids = vec![
         "manual",
+        "webhook",
+        "schedule",
         "map_fields",
         "condition",
         "wait",

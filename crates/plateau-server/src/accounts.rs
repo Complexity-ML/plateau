@@ -132,6 +132,7 @@ fn is_public(path: &str) -> bool {
     matches!(path, "/api/health" | "/api/catalog" | "/api/wires/check")
         || path.starts_with("/api/auth/")
         || path.starts_with("/api/inbound/")  // jeton propre à la carte
+        || path.starts_with("/api/hooks/") // adresse secrète d'un appel entrant
         || path.starts_with("/api/sources/") // jeton propre à la source
 }
 

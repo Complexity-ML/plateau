@@ -40,7 +40,7 @@ pub async fn run(db: &PgPool, project: Uuid, card: &CardInstance, input: Value) 
             let value=crate::environments::palette::execute(db,project,card,input).await?;
             CardOutcome::ok("Données traitées","out",value)
         }
-        "manual" => CardOutcome::ok("Déclenché", "out", input),
+        "manual" | "webhook" | "schedule" => CardOutcome::ok("Déclenché", "out", input),
         "map_fields" => match super::dynamic::project(&input,cfg(card,"mapping","")) {
             Ok(v)=>CardOutcome::ok("Champs transmis","out",v),
             Err(e)=>CardOutcome::error(e)

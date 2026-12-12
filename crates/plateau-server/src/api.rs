@@ -222,7 +222,7 @@ pub(crate) async fn launch(s: &AppState, id: Uuid, trigger: &str, payload: serde
     }
     let (_, canvas, plan) = check_run(s, id, trigger, &payload).await?;
     if external && !plan.card(trigger).is_some_and(|c| {
-        c.kind == "source_event" && c.config.get("receive").and_then(|v| v.as_bool()) == Some(true)
+        c.kind == "webhook" || (c.kind == "source_event" && c.config.get("receive").and_then(|v| v.as_bool()) == Some(true))
     }) {
         return Err(ApiError(StatusCode::FORBIDDEN, "Réception inactive pour cette carte".into()));
     }

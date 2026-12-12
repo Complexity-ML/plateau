@@ -150,6 +150,41 @@ const EVENT_LABEL: Record<string, string> = {
   human_approved: "Validé par un humain",
 };
 
+/** Réglages visibles selon la fréquence choisie. */
+function scheduleShows(freq: string, key: string) {
+  if (key === "minutes") return freq === "minutes";
+  if (key === "heure") return freq === "jour" || freq === "semaine";
+  if (key === "jour") return freq === "semaine";
+  if (key === "cron") return freq === "cron";
+  return key !== "input_path";
+}
+
+/** Adresse secrète de la carte « Appel entrant ». */
+function HookAddress({ projectId, cardId, onError }: { projectId: string; cardId: string; onError: (e: unknown) => void }) {
+  const [url, setUrl] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    api.hook(projectId, cardId).then((r) => setUrl(r.url)).catch(onError);
+  }, [projectId, cardId, onError]);
+  const create = () => api.newHook(projectId, cardId).then((r) => setUrl(r.url)).catch(onError);
+  return (
+    <>
+      <Heading>Adresse de réception</Heading>
+      {url ? (
+        <>
+          <pre className="sample break-all whitespace-pre-wrap">{url}</pre>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => void navigator.clipboard.writeText(url)}>Copier</Button>
+            <Button variant="ghost" size="sm" onClick={create}>Changer d’adresse</Button>
+          </div>
+          <Note>Donnez cette adresse au logiciel qui doit prévenir Plateau. Il envoie ses données (JSON ou formulaire) en POST, et le flux démarre. Gardez-la secrète : qui la connaît peut lancer le flux. « Changer d’adresse » désactive l’ancienne.</Note>
+        </>
+      ) : url === null ? (
+        <Button size="sm" onClick={create}>Créer l’adresse</Button>
+      ) : null}
+    </>
+  );
+}
+
 const RUN_TONE: Record<string, string> = {
   ok: "border-emerald-300 dark:border-emerald-900",
   error: "border-destructive/60",
@@ -259,6 +294,7 @@ export function CardInspector({
 
       {kind.config.length > 0 && <Heading>Réglages</Heading>}
       {kind.config.map((f) => {
+        if (kind.id === "schedule" && !scheduleShows(String(card.config.frequence ?? "jour"), f.key)) return null;
         const value = card.config[f.key] ?? f.default;
         const path = f.key === "input_path";
         const dynamic = ["duration", "notice"].includes(f.key);
@@ -301,6 +337,7 @@ export function CardInspector({
           </UiField>
         );
       })}
+      {kind.id === "webhook" && <HookAddress projectId={projectId} cardId={card.id} onError={onError} />}
       {kind.id === "source_event" && (
         <>
           <Heading>Réception serveur à serveur</Heading>

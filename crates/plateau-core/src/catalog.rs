@@ -164,6 +164,28 @@ pub fn catalog() -> Vec<CardKind> {
     vec![
         card("manual", Trigger, "Départ manuel", "Démarre avec les données JSON saisies dans le plateau.", "play",
              vec![],vec![port("out","Événement",Event)],vec![],free,false),
+        card("webhook", Trigger, "Appel entrant", "Démarre quand un autre logiciel envoie des données à l'adresse secrète de la carte.", "trigger",
+             vec![], vec![port("out", "Données reçues", Event)], vec![], free, false),
+        card("schedule", Trigger, "Horaire", "Démarre tout seul à l'heure choisie.", "clock",
+             vec![], vec![port("out", "Heure", Event)],
+             vec![
+                 field("frequence", "Fréquence", select(vec![
+                     opt("minutes", "Toutes les N minutes", None, None),
+                     opt("heure", "Toutes les heures", None, None),
+                     opt("jour", "Chaque jour", None, None),
+                     opt("semaine", "Chaque semaine", None, None),
+                     opt("cron", "Expression cron (avancé)", None, None),
+                 ]), json!("jour")),
+                 field("minutes", "Toutes les (minutes)", ConfigFieldKind::Number, json!(15)),
+                 field("heure", "À (heure)", ConfigFieldKind::Text, json!("08:00")),
+                 field("jour", "Le", select(vec![
+                     opt("1", "lundi", None, None), opt("2", "mardi", None, None), opt("3", "mercredi", None, None),
+                     opt("4", "jeudi", None, None), opt("5", "vendredi", None, None), opt("6", "samedi", None, None),
+                     opt("0", "dimanche", None, None),
+                 ]), json!("1")),
+                 field("cron", "Expression cron", ConfigFieldKind::Text, json!("0 8 * * 1-5")),
+                 field("fuseau", "Fuseau horaire", ConfigFieldKind::Text, json!("Europe/Paris")),
+             ], free, false),
         card("source_event",Trigger,"Événement associé","Reçoit un événement transmis au point de réception de la carte. Aucun abonnement externe automatique.","trigger",vec![],vec![port("out","Événement",Event)],vec![inbound()],free,false),
         card("source_resource",Data,"Projection de champs","Extrait des données reçues les champs décrits par la source. Aucune lecture de lignes distantes.","data",vec![port("in","Objet ou liste",Event)],vec![port("out","Lignes",Table)],vec![],free,false),
         card("source_action",Compute,"Lecture du service","Appelle une opération de lecture du service avec les champs reçus.","api",vec![port("in","Paramètres",Event)],vec![port("out","Résultat",Event)],vec![],free,false),

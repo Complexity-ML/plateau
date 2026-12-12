@@ -394,6 +394,10 @@ pub async fn fetch_full(source: &Source) -> Result<(Value, String, Option<Auth>)
     if source.kind == "s3" {
         return Ok((checked(super::files::discover(&source.url, &source.token).await?)?, String::new(), None));
     }
+    if source.kind == "app" {
+        let provider = reqwest::Url::parse(&source.url)?.host_str().unwrap_or_default().to_string();
+        return Ok((checked(super::apps::operations(&provider).as_array().cloned().unwrap_or_default())?, String::new(), None));
+    }
     if source.kind == "cloud" {
         return Ok((checked(super::infra::discover(&source.id, &source.url, &source.token).await?)?, String::new(), None));
     }
@@ -437,7 +441,7 @@ impl Source {
         if self.kind == "s3" {
             return super::files::call(&self.url, &self.token, id, args).await;
         }
-        ensure!(self.kind != "cloud", "Infra cloud : appel réservé au moteur");
+        ensure!(self.kind != "cloud" && self.kind != "app", "Appel réservé au moteur");
         if self.kind == "mcp" {
             let name = id.strip_prefix("tool:").context("Outil MCP attendu")?;
             let config = self.mcp_config()?;

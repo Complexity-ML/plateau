@@ -23,7 +23,7 @@ type Source = {
   syncedAt:string|null; revision:number; error:string|null; projects:string[];
 };
 type Item = { id:string; name:string; kind:string; description?:string; state?:string; fields?:string[]; related?:string[]; access?:string };
-const names = new Map(Object.entries({postgres:"PostgreSQL",mysql:"MySQL / MariaDB",smtp:"Envoi d’emails",cloud:"Infra cloud",s3:"Stockage de fichiers",resource:"Données",action:"Opération",event:"Événement",prompt:"Consigne",openapi:"API",mcp:"Serveur MCP",manifest:"Description",push:"Connecteur local"}));
+const names = new Map(Object.entries({postgres:"PostgreSQL",mysql:"MySQL / MariaDB",smtp:"Envoi d’emails",cloud:"Infra cloud",app:"Application connectée",s3:"Stockage de fichiers",resource:"Données",action:"Opération",event:"Événement",prompt:"Consigne",openapi:"API",mcp:"Serveur MCP",manifest:"Description",push:"Connecteur local"}));
 const label = (key:string)=>names.get(key) ?? key;
 function localFields(fileName:string,text:string){
   let fields:string[];
@@ -138,6 +138,28 @@ const AUTH_HELP:Record<string,string>={
   none:"Le service ne demande aucune clé.",
 };
 
+/** Retour de la connexion en un clic (lu avant que l’adresse soit nettoyée). */
+const RETURN=new URLSearchParams(location.search);
+
+type App={id:string;label:string;ready:boolean;callback:string};
+/** Connexion en un clic : Slack, GitHub, Gmail, Notion, avec les applications OAuth du serveur. */
+function OneClick() {
+  const [apps,setApps]=useState<App[]>();
+  useEffect(()=>{request<App[]>("apps").then(setApps).catch(()=>setApps([]));},[]);
+  if(!apps?.length) return null;
+  const missing=apps.filter(a=>!a.ready);
+  return <Field>
+    <FieldLabel>Connexion en un clic</FieldLabel>
+    <div className="flex flex-wrap gap-2">
+      {apps.map(a=>a.ready
+        ? <Button key={a.id} variant="outline" asChild><a href={"/api/apps/"+a.id+"/start"}><PlugIcon/>{a.label}</a></Button>
+        : <Button key={a.id} variant="outline" disabled><PlugIcon/>{a.label}</Button>)}
+    </div>
+    <FieldDescription>Vous acceptez chez le fournisseur, puis le service apparaît ici avec ses cartes. Les envois et créations attendent une validation.
+      {!!missing.length && <> Pas encore activé sur ce serveur : {missing.map(a=>a.label).join(", ")}.</>}</FieldDescription>
+  </Field>;
+}
+
 /** Infra cloud : clés de chaque fournisseur et exemple de départ (modifiable). */
 const CLOUDS:Record<string,{label:string;region:string;regionHelp:string;keys:[string,string][];help:string;example:string}>={
   ovh:{label:"OVHcloud",region:"ovh-eu",regionHelp:"ovh-eu pour l’Europe.",
@@ -243,6 +265,7 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
       </CardHeader>
       <CardContent>
         <FieldGroup>
+          <OneClick/>
           <Field>
             <FieldLabel>Type</FieldLabel>
             <Select value={kind} onValueChange={k=>{setKind(k);if(k==="mcp"&&authMode==="auto")setAuthMode("bearer");}}>
@@ -432,6 +455,13 @@ export function Services({user,projectId,onLogout}:{user:User;projectId?:string;
   const [limit,setLimit]=useState(50);
   const current=sources?.find(s=>s.id===selected)??sources?.find(s=>projectId&&s.projects.includes(projectId))??sources?.[0];
   const project=projects.find(p=>p.id===projectId);
+  useEffect(()=>{
+    const ok=RETURN.get("app_ok"),bad=RETURN.get("app_error");
+    if(ok){setSelected(ok);toast.success("Application connectée · ses cartes sont prêtes");}
+    if(bad)toast.error(bad);
+    RETURN.delete("app_ok");RETURN.delete("app_error");
+    if(location.search)history.replaceState(null,"",location.pathname+location.hash);
+  },[]);
   useEffect(()=>{
     let active=true;
     const load=()=>Promise.all([request<Source[]>("environments"),api.projects()]).then(([rows,p])=>{

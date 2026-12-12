@@ -70,6 +70,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(invitations::router())
         .merge(environments::router())
         .merge(services::router())
+        .merge(environments::apps::router())
         .merge(triggers::router())
         .merge(accounts::router())
         .layer(axum::middleware::from_fn_with_state(state.clone(), accounts::guard));
@@ -77,6 +78,7 @@ async fn main() -> anyhow::Result<()> {
     let mut app = Router::new()
         .merge(protected)
         .merge(accounts::oauth_router())
+        .merge(environments::apps::public_router())
         .merge(auth::router())
         .merge(mcp)
         .with_state(state)

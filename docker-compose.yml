@@ -18,11 +18,15 @@ services:
       PLATEAU_SECRET_KEY: ${PLATEAU_SECRET_KEY:-}
       # Administrateur créé au premier démarrage (mot de passe provisoire dans les journaux).
       PLATEAU_ADMIN_EMAIL: ${PLATEAU_ADMIN_EMAIL:-}
-      # Connexion « avec Google » / « avec GitHub » : actives si les identifiants sont fournis.
+      # Google / GitHub (connexion et services en un clic), Slack et Notion (services en un clic).
       PLATEAU_GOOGLE_CLIENT_ID: ${PLATEAU_GOOGLE_CLIENT_ID:-}
       PLATEAU_GOOGLE_CLIENT_SECRET: ${PLATEAU_GOOGLE_CLIENT_SECRET:-}
       PLATEAU_GITHUB_CLIENT_ID: ${PLATEAU_GITHUB_CLIENT_ID:-}
       PLATEAU_GITHUB_CLIENT_SECRET: ${PLATEAU_GITHUB_CLIENT_SECRET:-}
+      PLATEAU_SLACK_CLIENT_ID: ${PLATEAU_SLACK_CLIENT_ID:-}
+      PLATEAU_SLACK_CLIENT_SECRET: ${PLATEAU_SLACK_CLIENT_SECRET:-}
+      PLATEAU_NOTION_CLIENT_ID: ${PLATEAU_NOTION_CLIENT_ID:-}
+      PLATEAU_NOTION_CLIENT_SECRET: ${PLATEAU_NOTION_CLIENT_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy

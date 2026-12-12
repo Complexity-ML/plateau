@@ -1,4 +1,5 @@
 //! Registre commun à l'instance. Aucune dépendance au canevas ou à Temporal.
+pub mod apps;
 pub mod database;
 pub mod discovery;
 pub mod files;

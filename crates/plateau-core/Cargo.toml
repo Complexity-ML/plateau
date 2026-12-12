@@ -3,6 +3,7 @@ name = "plateau-core"
 description = "Plateau: catalogue des cartes, fils typés et estimation de coût"
 version.workspace = true
 edition.workspace = true
+license-file.workspace = true
 
 [dependencies]
 serde.workspace = true

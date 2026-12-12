@@ -72,4 +72,4 @@ Les prix du catalogue sont des estimations de départ, à recaler sur les grille
 
 ## Licence
 
-Pas encore de licence choisie : tous droits réservés pour l'instant.
+[Functional Source License 1.1, avenir Apache 2.0](LICENSE.md) (FSL-1.1-ALv2). Vous pouvez lire, modifier et utiliser Plateau, y compris en entreprise, sauf pour en faire un produit ou un service concurrent. Chaque version passe automatiquement sous licence Apache 2.0 deux ans après sa publication.

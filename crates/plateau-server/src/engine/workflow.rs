@@ -151,7 +151,8 @@ async fn run_card(ctx: &WorkflowContext<FlowWorkflow>, input: &RunInput, c: plat
         .execute_activity(
             Activities::run_card,
             RunCardCall { project: input.project, run_id: input.run_id.clone(), card: c, input: value, out_wires: out_wires(&input.plan, &card) },
-            opts(),
+            // Une carte d'infra cloud peut durer plusieurs minutes (création d'instances).
+            ActivityOptions::start_to_close_timeout(crate::environments::infra::RUN_LIMIT * 3 / 2),
         )
         .await?)
 }

@@ -128,14 +128,13 @@ pub async fn execute(
         }
         "source_action" | "source_write" => {
             let src = source.context("Service absent")?;
-            let data = tokio::time::timeout(
-                std::time::Duration::from_secs(25),
-                src.call(
-                    item["id"].as_str().context("Opération absente")?,
-                    extract(&input)?,
-                ),
-            )
-            .await?
+            let op = item["id"].as_str().context("Opération absente")?;
+            let data = if src.kind == "cloud" {
+                super::infra::call(db, &src.id, &src.url, &src.token, op, extract(&input)?).await
+            } else {
+                tokio::time::timeout(std::time::Duration::from_secs(25), src.call(op, extract(&input)?))
+                    .await?
+            }
             .map_err(|e| anyhow::anyhow!("Échec de l’appel : {e}"))?;
             ensure!(
                 serde_json::to_vec(&data)?.len() <= 1_048_576,

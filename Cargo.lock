@@ -2111,6 +2111,7 @@ dependencies = [
  "lettre",
  "plateau-core",
  "rand 0.10.5",
+ "regex",
  "reqwest",
  "rmcp",
  "rusty-s3",

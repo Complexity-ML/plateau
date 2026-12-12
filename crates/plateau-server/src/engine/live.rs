@@ -47,9 +47,32 @@ pub fn sample(v: &Value) -> Value {
 fn trim(v: &Value) -> Value {
     let s = v.to_string();
     if s.len() <= 400 {
+        return v.clone();
+    }
+    // Un objet garde tous ses champs courts (identifiants, comptes) ; les longs sont abrégés.
+    if let Value::Object(map) = v {
+        let short: serde_json::Map<String, Value> = map
+            .iter()
+            .take(30)
+            .map(|(k, v)| (k.clone(), cut(v, 120)))
+            .collect();
+        let short = Value::Object(short);
+        if short.to_string().len() <= 1500 {
+            return short;
+        }
+    }
+    cut(v, 400)
+}
+
+fn cut(v: &Value, max: usize) -> Value {
+    let s = match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    if s.chars().count() <= max {
         v.clone()
     } else {
-        Value::String(format!("{}…", s.chars().take(400).collect::<String>()))
+        Value::String(format!("{}…", s.chars().take(max).collect::<String>()))
     }
 }
 

@@ -2,6 +2,7 @@
 pub mod database;
 pub mod discovery;
 pub mod files;
+pub mod infra;
 pub mod mail;
 pub mod palette;
 use crate::accounts::Account;

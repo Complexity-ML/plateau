@@ -24,11 +24,13 @@ const PATHS: Record<string, string> = {
   code: "M8 8l-4 4 4 4M16 8l4 4-4 4",
   globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3z",
   plug: "M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5",
+  cloud: "M7 18a4 4 0 0 1-.6-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z",
+  rocket: "M5 15c-1.5 1.5-2 5-2 5s3.5-.5 5-2M9 15l-3-3c1-4 4.5-8 12-9-1 7.5-5 11-9 12zM15 9a1.5 1.5 0 1 0 0-.01",
 };
 
 /** Icône d'un type de service : base de données, application en ligne, serveur MCP. */
 export function serviceIcon(kind: string) {
-  return kind === "postgres" || kind === "mysql" ? "data" : kind === "mcp" ? "plug" : kind === "openapi" ? "globe" : kind === "smtp" ? "mail" : kind === "s3" ? "folder" : "data";
+  return kind === "postgres" || kind === "mysql" ? "data" : kind === "mcp" ? "plug" : kind === "openapi" ? "globe" : kind === "smtp" ? "mail" : kind === "s3" ? "folder" : kind === "cloud" ? "cloud" : "data";
 }
 
 /** Icône et couleur d'une carte de service, d'après l'opération (lire, ajouter, modifier, supprimer…). */
@@ -54,6 +56,12 @@ export function operationIcon(capabilityId: string, access?: string): { icon: st
     if (op === "get") return { icon: "search", ...read };
     if (op === "put") return { icon: "plus", ...write };
     if (op === "delete") return { icon: "trash", ...write };
+  }
+  if (scope === "infra") {
+    if (op === "plan") return { icon: "search", ...read };
+    if (op === "destroy") return { icon: "trash", ...read };
+    if (op === "state") return { icon: "cloud", ...read };
+    if (op === "apply") return { icon: "rocket", ...write };
   }
   if (scope === "webhooks") return { icon: "trigger", color: "#9A6406" };
   if (scope === "tool") return { icon: "tool", ...(access === "read" ? read : write) };

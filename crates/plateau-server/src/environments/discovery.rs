@@ -217,26 +217,19 @@ async fn mcp(source: &Source, client: reqwest::Client) -> Result<Value> {
     checked(items)
 }
 
-/// Les services ajoutés depuis l'interface ne peuvent pas viser le réseau interne du serveur,
-/// sauf si l'instance l'autorise explicitement (tests, auto-hébergement).
-pub fn check_url(raw: &str) -> Result<reqwest::Url> {
-    let url = reqwest::Url::parse(raw).context("Adresse invalide")?;
-    let private_ok = std::env::var("PLATEAU_ALLOW_PRIVATE_SERVICES").is_ok_and(|v| v == "1");
-    let host = url
-        .host_str()
-        .unwrap_or_default()
-        .trim_matches(['[', ']'])
-        .to_ascii_lowercase();
-    let private = host == "localhost"
+pub fn private_allowed() -> bool {
+    std::env::var("PLATEAU_ALLOW_PRIVATE_SERVICES").is_ok_and(|v| v == "1")
+}
+
+/// Hôte du réseau interne du serveur (local, privé, lien local).
+pub fn private_host(host: &str) -> bool {
+    let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    host == "localhost"
         || host.ends_with(".localhost")
         || host.ends_with(".internal")
         || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
             std::net::IpAddr::V4(v) => {
-                v.is_private()
-                    || v.is_loopback()
-                    || v.is_link_local()
-                    || v.is_unspecified()
-                    || v.is_broadcast()
+                v.is_private() || v.is_loopback() || v.is_link_local() || v.is_unspecified() || v.is_broadcast()
             }
             std::net::IpAddr::V6(v) => {
                 v.is_loopback()
@@ -244,7 +237,15 @@ pub fn check_url(raw: &str) -> Result<reqwest::Url> {
                     || (v.segments()[0] & 0xfe00) == 0xfc00
                     || (v.segments()[0] & 0xffc0) == 0xfe80
             }
-        });
+        })
+}
+
+/// Les services ajoutés depuis l'interface ne peuvent pas viser le réseau interne du serveur,
+/// sauf si l'instance l'autorise explicitement (tests, auto-hébergement).
+pub fn check_url(raw: &str) -> Result<reqwest::Url> {
+    let url = reqwest::Url::parse(raw).context("Adresse invalide")?;
+    let private_ok = private_allowed();
+    let private = private_host(url.host_str().unwrap_or_default());
     ensure!(!private || private_ok, "Adresse interne refusée");
     ensure!(
         url.scheme() == "https" || (private_ok && url.scheme() == "http"),
@@ -271,6 +272,10 @@ async fn body(mut res: reqwest::Response, max: usize) -> Result<Vec<u8>> {
 
 /// Découvre les capacités. Pour OpenAPI, renvoie aussi l'adresse de base des opérations.
 pub async fn fetch(source: &Source) -> Result<(Value, String)> {
+    if super::database::is_database(&source.kind) {
+        let items = super::database::discover(&source.kind, &source.url, &source.token).await?;
+        return Ok((checked(items)?, String::new()));
+    }
     let url = check_url(&source.url)?;
     if source.kind == "mcp" {
         return Ok((mcp(source, client()?).await?, source.url.clone()));
@@ -305,6 +310,9 @@ impl Source {
     /// Les champs utilisés dans le chemin ({id}) y sont placés, les autres vont en
     /// paramètres d'URL (GET, HEAD, DELETE) ou en corps JSON.
     pub async fn call(&self, id: &str, args: serde_json::Map<String, Value>) -> Result<Value> {
+        if super::database::is_database(&self.kind) {
+            return super::database::call(&self.kind, &self.url, &self.token, id, args).await;
+        }
         if self.kind == "mcp" {
             let name = id.strip_prefix("tool:").context("Outil MCP attendu")?;
             check_url(&self.url)?;

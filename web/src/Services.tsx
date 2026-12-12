@@ -22,7 +22,7 @@ type Source = {
   syncedAt:string|null; revision:number; error:string|null; projects:string[];
 };
 type Item = { id:string; name:string; kind:string; description?:string; state?:string; fields?:string[]; related?:string[]; access?:string };
-const names = new Map(Object.entries({resource:"Données",action:"Opération",event:"Événement",prompt:"Consigne",openapi:"API",mcp:"Serveur MCP",manifest:"Description",push:"Connecteur local"}));
+const names = new Map(Object.entries({postgres:"PostgreSQL",mysql:"MySQL / MariaDB",resource:"Données",action:"Opération",event:"Événement",prompt:"Consigne",openapi:"API",mcp:"Serveur MCP",manifest:"Description",push:"Connecteur local"}));
 const label = (key:string)=>names.get(key) ?? key;
 function localFields(fileName:string,text:string){
   let fields:string[];
@@ -128,16 +128,20 @@ function ImportForm({source,close,saved,local}:{local:boolean;source?:Source;clo
 }
 
 function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
-  const [kind,setKind]=useState("openapi");
+  const [kind,setKind]=useState("postgres");
   const [name,setName]=useState("");
   const [url,setUrl]=useState("");
   const [token,setToken]=useState("");
+  const [db,setDb]=useState({host:"",port:"",database:"",user:""});
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
+  const isDb=kind==="postgres"||kind==="mysql";
+  const ready=name.trim()&&(isDb?db.host.trim()&&db.database.trim()&&db.user.trim():url.trim());
   async function save(){
     setBusy(true);setError("");
     try{
-      const data=await request<{id:string;total:number}>("services","POST",{name,kind,url,token});
+      const body=isDb?{name,kind,token,host:db.host,port:db.port?Number(db.port):undefined,database:db.database,user:db.user}:{name,kind,url,token};
+      const data=await request<{id:string;total:number}>("services","POST",body);
       toast.success(`« ${name} » connecté · ${data.total} opération${data.total>1?"s":""} trouvée${data.total>1?"s":""}`);
       saved(data.id);
     }catch(e){setError(e instanceof Error?e.message:String(e));}
@@ -147,7 +151,7 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
     <form onSubmit={e=>{e.preventDefault();void save();}}>
       <CardHeader>
         <CardTitle>Connecter un service</CardTitle>
-        <CardDescription>Plateau lit la liste des opérations du service. Ensuite, chaque opération devient un bloc utilisable sur vos canevas : les lectures s’exécutent directement, les écritures attendent une validation (ou passent par l’automatisation bornée).</CardDescription>
+        <CardDescription>Plateau lit la liste des opérations du service. Ensuite, chaque opération devient une carte utilisable dans vos projets : les lectures s’exécutent directement, les écritures attendent une validation (ou passent par l’automatisation bornée).</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>
@@ -156,7 +160,9 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
             <Select value={kind} onValueChange={setKind}>
               <SelectTrigger className="w-full" aria-label="Type de service"><SelectValue/></SelectTrigger>
               <SelectContent>
-                <SelectItem value="openapi">API web (document OpenAPI 3 en JSON)</SelectItem>
+                <SelectItem value="postgres">Base de données PostgreSQL</SelectItem>
+                <SelectItem value="mysql">Base de données MySQL ou MariaDB</SelectItem>
+                <SelectItem value="openapi">Application en ligne (document OpenAPI 3 en JSON)</SelectItem>
                 <SelectItem value="mcp">Serveur MCP (HTTP)</SelectItem>
               </SelectContent>
             </Select>
@@ -165,6 +171,31 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
             <FieldLabel htmlFor="svc-name">Nom</FieldLabel>
             <Input id="svc-name" value={name} onChange={e=>setName(e.target.value)} maxLength={120} required placeholder="Ex. Boutique, CRM, Stocks" />
           </Field>
+          {isDb ? <>
+          <div className="grid grid-cols-[1fr_7rem] gap-3">
+            <Field>
+              <FieldLabel htmlFor="svc-host">Adresse du serveur</FieldLabel>
+              <Input id="svc-host" value={db.host} onChange={e=>setDb({...db,host:e.target.value})} required placeholder="db.exemple.fr" />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="svc-port">Port</FieldLabel>
+              <Input id="svc-port" inputMode="numeric" value={db.port} onChange={e=>setDb({...db,port:e.target.value.replace(/\D/g,"")})} placeholder={kind==="postgres"?"5432":"3306"} />
+            </Field>
+          </div>
+          <Field>
+            <FieldLabel htmlFor="svc-db">Nom de la base</FieldLabel>
+            <Input id="svc-db" value={db.database} onChange={e=>setDb({...db,database:e.target.value})} required placeholder="Ex. boutique" />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="svc-user">Utilisateur</FieldLabel>
+            <Input id="svc-user" autoComplete="off" value={db.user} onChange={e=>setDb({...db,user:e.target.value})} required />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="svc-pass">Mot de passe</FieldLabel>
+            <Input id="svc-pass" type="password" autoComplete="new-password" value={token} onChange={e=>setToken(e.target.value)} />
+            <FieldDescription>Chiffré sur le serveur, jamais réaffiché. Chaque table donne des cartes : lire, ajouter, modifier, supprimer. Les trois derniers attendent une validation.</FieldDescription>
+          </Field>
+          </> : <>
           <Field>
             <FieldLabel htmlFor="svc-url">{kind==="mcp"?"Adresse du serveur MCP":"Adresse du document OpenAPI"}</FieldLabel>
             <Input id="svc-url" type="url" value={url} onChange={e=>setUrl(e.target.value)} required placeholder={kind==="mcp"?"https://exemple.com/mcp":"https://api.exemple.com/openapi.json"} />
@@ -175,12 +206,13 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
             <Input id="svc-token" type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} placeholder="Jeton envoyé en « Authorization: Bearer »" />
             <FieldDescription>Chiffrée sur le serveur, jamais réaffichée.</FieldDescription>
           </Field>
+          </>}
           {error && <FieldError>{error}</FieldError>}
         </FieldGroup>
       </CardContent>
       <CardFooter className="mt-6 justify-end gap-2">
         <Button type="button" variant="outline" onClick={close}>Annuler</Button>
-        <Button disabled={busy||!name.trim()||!url.trim()}><PlugIcon/>{busy?"Connexion…":"Connecter"}</Button>
+        <Button disabled={busy||!ready}><PlugIcon/>{busy?"Connexion…":"Connecter"}</Button>
       </CardFooter>
     </form>
   </Card>;
@@ -241,7 +273,7 @@ export function Services({user,projectId,onLogout}:{user:User;projectId?:string;
     {projectId && <Button variant="ghost" asChild><a href={"#/p/"+projectId}><ArrowLeftIcon/>{project?.name??"Retour au projet"}</a></Button>}
     {!!sources?.length && <Button onClick={openConnect}><PlusIcon/> Connecter un service</Button>}
   </>}>
-    <p className="max-w-2xl text-sm text-muted-foreground">Les services sont les applications en ligne que vos canevas appellent : votre boutique, votre CRM, Stripe, votre propre serveur… (par leur API web ou un serveur MCP). Ajoutez-en un, cochez les projets qui l’utilisent, puis glissez ses opérations sur le canevas. Pour qu’un assistant (Claude, ChatGPT) pilote Plateau, voyez <a className="underline" href="#/connectors">Connecteurs</a>.</p>
+    <p className="max-w-2xl text-sm text-muted-foreground">Les services sont ce que vos projets utilisent : une base de données (PostgreSQL, MySQL, MariaDB), une application en ligne (boutique, CRM…) ou un serveur MCP. Ajoutez-en un, cochez les projets qui l’utilisent, puis glissez ses cartes dans le projet. Pour qu’un assistant (Claude, ChatGPT) pilote Plateau, voyez <a className="underline" href="#/connectors">Connecteurs</a>.</p>
     {error && <Alert variant="destructive"><AlertDescription className="flex items-center gap-3">{error}<Button size="sm" variant="outline" onClick={reload}>Réessayer</Button></AlertDescription></Alert>}
     <div className={cn("grid items-start gap-6",!!sources?.length && "lg:grid-cols-[260px_minmax(0,1fr)]")}>
       {!!sources?.length && <Card className="gap-2 py-3">

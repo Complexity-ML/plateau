@@ -1,4 +1,4 @@
-//! Services ajoutés depuis l'interface : une API (OpenAPI) ou un serveur MCP, avec sa clé.
+//! Services ajoutés depuis l'interface : une API (OpenAPI), un serveur MCP ou une base de données, avec sa clé.
 //! La clé est chiffrée en base et n'est jamais renvoyée au navigateur.
 use crate::{
     accounts::Account,
@@ -27,11 +27,21 @@ pub fn router() -> Router<AppState> {
 #[derive(Deserialize)]
 pub struct Connect {
     pub name: String,
-    /// « openapi » ou « mcp ».
+    /// « openapi », « mcp », « postgres » ou « mysql » (MySQL et MariaDB).
     pub kind: String,
+    #[serde(default)]
     pub url: String,
     #[serde(default)]
     pub token: String,
+    /// Bases de données : hôte, port, base et utilisateur. Le mot de passe va dans token.
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub database: String,
+    #[serde(default)]
+    pub user: String,
 }
 
 fn bad(e: impl ToString) -> ApiError {
@@ -54,15 +64,22 @@ async fn connect(
     if name.is_empty() || name.len() > 120 {
         return Err(bad("Nom requis (120 caractères maximum)"));
     }
-    if !matches!(body.kind.as_str(), "openapi" | "mcp") {
+    if !matches!(body.kind.as_str(), "openapi" | "mcp" | "postgres" | "mysql") {
         return Err(bad("Type de service inconnu"));
     }
-    let token = body.token.trim().to_string();
+    let database = crate::environments::database::is_database(&body.kind);
+    let url = if database {
+        crate::environments::database::address(&body.kind, &body.host, body.port, &body.database, &body.user).map_err(bad)?
+    } else {
+        body.url.trim().to_string()
+    };
+    // Un mot de passe peut commencer ou finir par une espace : on le garde tel quel.
+    let token = if database { body.token.clone() } else { body.token.trim().to_string() };
     let source = Source {
         id: String::new(),
         name: name.into(),
         kind: body.kind.clone(),
-        url: body.url.trim().into(),
+        url,
         token: token.clone(),
         base: String::new(),
     };

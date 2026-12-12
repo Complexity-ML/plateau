@@ -133,6 +133,15 @@ impl Activities {
         Ok(row.map(|j| j.0).unwrap_or_default())
     }
 
+    #[activity]
+    pub async fn request_review(self:Arc<Self>,_ctx:ActivityContext,call:(Uuid,String,String,u32,Value))->Result<Uuid,ActivityError>{
+        let (project,run,card,batch,evidence)=call;
+        let id=sqlx::query_scalar("INSERT INTO batch_reviews(project_id,run_id,card_id,batch,evidence) VALUES($1,$2::text::uuid,$3,$4,$5)
+            ON CONFLICT(run_id,card_id,batch) DO UPDATE SET card_id=EXCLUDED.card_id RETURNING id")
+            .bind(project).bind(run).bind(card).bind(batch as i32).bind(evidence).fetch_one(&self.db).await?;
+        Ok(id)
+    }
+
     /// Enregistre le palier et le compteur de confiance, et les affiche sur la carte Bornes.
     #[activity]
     pub async fn save_bounds(self: Arc<Self>, _ctx: ActivityContext, call: SaveBoundsCall) -> Result<(), ActivityError> {

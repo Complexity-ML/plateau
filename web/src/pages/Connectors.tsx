@@ -80,6 +80,18 @@ export function ConnectorsPage({user,onLogout}:{user:User;onLogout:()=>void}) {
             </div>
             <Switch id={g.id} disabled={busy} checked={g.canEdit} onCheckedChange={on=>on?setPending({grant:g,revoke:false}):void change(g,false)}/>
           </div>
+          {(["canManage","canBounds"] as const).map(key=>{
+            const title=key==="canManage"?"Gérer les équipes, projets et sources":"Piloter l’automatisation bornée";
+            const detail=key==="canManage"?"Inviter, modifier les rôles, déplacer ou supprimer des projets et gérer leurs sources selon vos droits.":"Activer les bornes, configurer les contrôles avec le droit d’édition, puis examiner les lots et décider selon le mode de chaque carte.";
+            return <div key={key} className="flex items-center justify-between gap-4 rounded-lg border p-4">
+              <div><label className="text-sm font-medium" htmlFor={g.id+key}>{title}</label><p className="mt-1 text-sm text-muted-foreground">{detail}</p></div>
+              <Switch id={g.id+key} checked={g[key]} disabled={busy} onCheckedChange={async on=>{
+                if(on&&!confirm(g.name+" · "+title+" ? "+detail))return;
+                setBusy(true);
+                try{await api.permission(g.id,key,on);await load();}catch(e){toast.error(String(e));}finally{setBusy(false);}
+              }}/>
+            </div>;
+          })}
           <Button variant="outline" size="sm" className="text-destructive" disabled={busy} onClick={()=>setPending({grant:g,revoke:true})}><UnplugIcon/> Révoquer l’accès</Button>
         </CardContent>
       </Card>)}

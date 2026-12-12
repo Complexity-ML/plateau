@@ -35,7 +35,7 @@ fn name(value: &str) -> ApiResult<&str> {
     }
     Ok(value)
 }
-async fn list(
+pub async fn list(
     State(s): State<AppState>,
     Extension(me): Extension<Account>,
 ) -> ApiResult<Json<Vec<Value>>> {
@@ -47,10 +47,10 @@ async fn list(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct New {
-    name: String,
-    team_id: Option<Uuid>,
+    pub name: String,
+    pub team_id: Option<Uuid>,
 }
-async fn create(
+pub async fn create(
     State(s): State<AppState>,
     Extension(me): Extension<Account>,
     Json(b): Json<New>,
@@ -65,11 +65,11 @@ async fn create(
     Ok(Json(json!({"id":id})))
 }
 #[derive(Deserialize)]
-struct Member {
-    email: String,
-    role: Option<String>,
+pub struct Member {
+    pub email: String,
+    pub role: Option<String>,
 }
-async fn member(
+pub async fn member(
     State(s): State<AppState>,
     Extension(me): Extension<Account>,
     Path(id): Path<Uuid>,
@@ -98,6 +98,8 @@ async fn member(
     if uid == owner || uid == me.id {
         return Err(denied());
     }
+    sqlx::query("DELETE FROM team_invitations WHERE team_id=$1 AND (recipient=$2 OR (sender=$2 AND $3))")
+        .bind(id).bind(uid).bind(b.role.as_deref()!=Some("admin")).execute(&mut *tx).await?;
     if let Some(role) = b.role {
         if !matches!(role.as_str(), "admin" | "editor" | "reader") {
             return Err(bad("Rôle invalide"));
@@ -154,7 +156,7 @@ pub async fn create_project(
 ) -> ApiResult<(StatusCode, Json<db::Project>)> {
     Ok((StatusCode::CREATED, insert(&s, me.id, b, None).await?))
 }
-async fn copy(
+pub async fn copy(
     State(s): State<AppState>,
     Extension(me): Extension<Account>,
     Path(id): Path<Uuid>,
@@ -189,10 +191,10 @@ async fn copy(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Patch {
-    name: Option<String>,
-    beta_bounded: Option<bool>,
-    destination: Option<String>,
-    archive: Option<bool>,
+    pub name: Option<String>,
+    pub beta_bounded: Option<bool>,
+    pub destination: Option<String>,
+    pub archive: Option<bool>,
 }
 pub async fn patch_project(
     State(s): State<AppState>,
@@ -245,7 +247,7 @@ async fn archive(
 ) -> ApiResult<Json<Vec<db::Project>>> {
     Ok(Json(db::projects_for(&s.db, me.id, true).await?))
 }
-async fn restore(
+pub async fn restore(
     State(s): State<AppState>,
     Extension(me): Extension<Account>,
     Path(id): Path<Uuid>,

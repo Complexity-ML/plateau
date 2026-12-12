@@ -152,7 +152,13 @@ fn validate(rows: &[Rows; 3], beta: bool) -> Result<(), String> {
     Ok(())
 }
 
-pub fn apply(doc: &Doc, edit: Edit, beta: bool) -> Result<Value, String> {
+pub fn apply(
+    doc: &Doc,
+    edit: Edit,
+    beta: bool,
+    can_bounds: bool,
+    palette: &Value,
+) -> Result<Value, String> {
     let mut rows = read(doc);
     if hash(&rows) != edit.revision {
         return Err("Le plateau a changé. Relisez get_project avant de réessayer.".into());
@@ -177,7 +183,31 @@ pub fn apply(doc: &Doc, edit: Edit, beta: bool) -> Result<Value, String> {
         if id.trim().is_empty() || id.len() > 160 || !touched.insert((idx, id.clone())) {
             return Err(format!("Identifiant invalide ou répété : {id}"));
         }
+        let protected = |r: &Value| {
+            matches!(
+                r["kind"].as_str(),
+                Some("bounds" | "verify" | "cloud_commands")
+            )
+        };
+        if !can_bounds && idx == 2 {
+            for key in ["source", "target"] {
+                for endpoint in [rows[idx].get(&id).and_then(|w| w.get(key)), fields.get(key)]
+                    .into_iter()
+                    .flatten()
+                {
+                    if endpoint
+                        .as_str()
+                        .and_then(|k| rows[0].get(k))
+                        .is_some_and(protected)
+                    {
+                        return Err("Délégation Bornes requise".into());
+                    }
+                }
+            }
+        }
         let map = &mut rows[idx];
+        let was_protected = idx == 0 && map.get(&id).is_some_and(protected);
+        let old_kind = map.get(&id).map(|row| row["kind"].clone());
         let value = match action {
             Action::Remove => {
                 if !fields.is_empty() || map.remove(&id).is_none() {
@@ -223,6 +253,35 @@ pub fn apply(doc: &Doc, edit: Edit, beta: bool) -> Result<Value, String> {
                 Some(Any::from_json(&row.to_string()).map_err(|e| e.to_string())?)
             }
         };
+        if !can_bounds && (was_protected || (idx == 0 && map.get(&id).is_some_and(protected))) {
+            return Err("Délégation Bornes requise".into());
+        }
+        if idx == 0 {
+            if let Some(row) = map.get(&id) {
+                let kind = &row["kind"];
+                if kind.as_str().is_some_and(|k| k.starts_with("source_")) {
+                    if !palette["sources"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|s| s["cards"].as_array().into_iter().flatten())
+                        .any(|a| {
+                            a["kind"] == *kind
+                                && a["config"]["environmentId"] == row["config"]["environmentId"]
+                                && a["config"]["capabilityId"] == row["config"]["capabilityId"]
+                        })
+                    {
+                        return Err("Source absente ou non autorisée".into());
+                    }
+                } else if old_kind.as_ref() != Some(kind)
+                    && !palette["builtins"]
+                        .as_array()
+                        .is_some_and(|a| a.contains(kind))
+                {
+                    return Err("Carte indisponible dans la palette de ce projet".into());
+                }
+            }
+        }
         writes.push((idx, id, value));
     }
     validate(&rows, beta)?;

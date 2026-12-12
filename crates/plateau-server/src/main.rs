@@ -3,6 +3,7 @@
 mod accounts;
 mod api;
 mod inbound;
+mod invitations;
 mod auth;
 mod canvas_edit;
 mod connectors;
@@ -11,6 +12,7 @@ mod engine;
 mod environments;
 mod mcp;
 mod rooms;
+mod quality;
 mod snapshot;
 mod teams;
 
@@ -61,6 +63,7 @@ async fn main() -> anyhow::Result<()> {
     let protected = Router::new()
         .merge(api::router())
         .merge(connectors::router())
+        .merge(invitations::router())
         .merge(environments::router())
         .merge(accounts::router())
         .layer(axum::middleware::from_fn_with_state(state.clone(), accounts::guard));

@@ -31,7 +31,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { api, euro, type Catalog, type Project } from "./api";
+import { api, euro, type Palette, type SourceCard, type Catalog, type Project } from "./api";
 import { CanvasDoc, newId, useConnected, usePeers, useYMap, useYRecord, type BoundsLive, type CardLive, type RunEntry, type WireLive } from "./collab";
 import { payloadOf } from "./demo";
 import { TypedEdgeView, type TypedEdge } from "./edges";
@@ -108,6 +108,18 @@ function Canvas({
   project: Project;
   setProject: (p: Project) => void;
 }) {
+  const [palette,setPalette]=useState<Palette>();
+  const [search,setSearch]=useState("");
+  useEffect(()=>{
+    let active=true;
+    const load=()=>api.palette(project.id).then(p=>{if(active)setPalette(p)}).catch(()=>{if(active)setPalette(undefined)});
+    void load();
+    const timer=setInterval(load,15000);
+    window.addEventListener("focus",load);
+    return ()=>{active=false;clearInterval(timer);window.removeEventListener("focus",load)};
+  },[project.id,project.betaBounded]);
+  const matches=(text:string)=>text.toLowerCase().includes(search.trim().toLowerCase());
+  const available=catalog.cards.filter(k=>palette?.builtins.includes(k.id) && matches(k.label));
   const readonly = project.role === "reader";
   const cards = useYMap(cd.cards);
   const wires = useYMap(cd.wires);
@@ -433,13 +445,13 @@ function Canvas({
         addWire(conn.source, conn.sourceHandle, conn.target, conn.targetHandle);
         return;
       }
-      const bridge = check.bridge ? kindOf(check.bridge) : undefined;
+      const bridge = check.bridge && palette?.builtins.includes(check.bridge) ? kindOf(check.bridge) : undefined;
       toast.warning(check.reason, {
         duration: bridge ? 12_000 : undefined,
         action: bridge ? { label: `Insérer « ${bridge.label} »`, onClick: () => insertBridge(conn, bridge.id) } : undefined,
       });
     },
-    [cd, portType, addWire, kindOf, insertBridge],
+    [cd, portType, addWire, kindOf, insertBridge, palette],
   );
 
   // ---- Ajout de cartes et de zones au centre de la vue.
@@ -448,12 +460,12 @@ function Canvas({
     const r = wrapper.current!.getBoundingClientRect();
     return rf.screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
   };
-  const addCard = (kindId: string) => {
+  const addCard = (kindId: string,source?:SourceCard) => {
     const kind = kindOf(kindId)!;
     const p = viewCenter();
     const jitter = () => Math.round((Math.random() - 0.5) * 80);
     const id = newId("c");
-    const card: CardInstance = { id, kind: kindId, label: kind.label, x: p.x - 100 + jitter() + (cd.cards.size % 5) * 40, y: p.y - 35 + jitter() + (cd.cards.size % 5) * 110, config: kindId === "agent" ? {mode:"llm"} : {} };
+    const card: CardInstance = { id, kind: kindId, label: source?.label ?? kind.label, x: p.x - 100 + jitter() + (cd.cards.size % 5) * 40, y: p.y - 35 + jitter() + (cd.cards.size % 5) * 110, config: source?.config ?? (kindId === "agent" ? {mode:"llm"} : {}) };
     const zone = Array.from(cd.zones.values()).find((z) => p.x >= z.x && p.x <= z.x + z.width && p.y >= z.y && p.y <= z.y + z.height);
     if (zone) card.zoneId = zone.id;
     cd.cards.set(id, card);
@@ -623,17 +635,33 @@ function Canvas({
                   <ServerIcon /> Environnements
                 </a>
               </Button>
+              <Input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Rechercher une carte" aria-label="Rechercher une carte" className="h-8"/>
             </div>
             <ScrollArea className="min-h-0 flex-1">
               <div className="p-2">
+                {palette?.sources.length===0 && <div className="mb-3 rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+                  Aucun service associé
+                  <a className="mt-2 block font-medium text-foreground underline" href={"#/environments/"+project.id}>Associer un service</a>
+                </div>}
+                {!palette && <p className="p-2 text-xs text-muted-foreground">Palette indisponible · actualisation automatique</p>}
+                {palette?.sources.map(source=><div className="mb-3" key={source.id}>
+                  <div className="px-2 pt-2 text-xs font-semibold">{source.name}</div>
+                  {source.error && <p className="p-2 text-xs text-destructive">{source.error}</p>}
+                  {source.cards.filter(c=>matches(c.label+" "+source.name)).slice(0,100).map(c=>
+                    <Button key={c.config.capabilityId} disabled={!c.kind} variant="ghost" className="h-auto w-full justify-start px-2 py-2" onClick={()=>addCard(c.kind,c)} title={c.config.capabilityId}>
+                      <ServerIcon/><span className="min-w-0 text-left"><span className="block truncate">{c.label}</span>
+                      <span className="block truncate text-[11px] font-normal text-muted-foreground">{c.kind==="source_event"&&!palette.inbound?"Événement · test manuel":c.mode}</span></span>
+                    </Button>)}
+                  {source.cards.length>100 && <div className="p-2 text-xs text-muted-foreground">100 résultats maximum. Affinez la recherche.</div>}
+                </div>)}
                 {catalog.families
-                  .filter((f) => project.betaBounded || !catalog.cards.some((c) => c.family === f.id && c.beta))
+                  .filter(f=>available.some(c=>c.family===f.id))
                   .map((f) => (
                     <div key={f.id} className="mb-2">
                       <div className="px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wide uppercase" style={{ color: FAMILY_COLOR[f.id] }}>
                         {f.label}
                       </div>
-                      {catalog.cards
+                      {available
                         .filter((c) => c.family === f.id && (project.betaBounded || !c.beta))
                         .map((c) => (
                           <Button
@@ -744,7 +772,7 @@ function Canvas({
         </div>
 
         {!readonly && selectedCard && (
-          <CardInspector
+          <CardInspector palette={palette}
             cd={cd}
             card={selectedCard}
             catalog={catalog}

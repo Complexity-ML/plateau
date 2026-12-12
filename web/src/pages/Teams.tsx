@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { PlusIcon, UserMinusIcon, UsersIcon } from "lucide-react";
 import { toast } from "sonner";
-import { api, type Role, type Team, type User } from "@/api";
+import { api, type Invitation, type Role, type Team, type User } from "@/api";
 import { AppShell } from "@/components/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,7 +35,8 @@ function RoleSelect({ value, onChange, label }: { value: Role; onChange: (r: Rol
 export function TeamsPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [teams, setTeams] = useState<Team[] | null>(null);
   const [creating, setCreating] = useState(false);
-  const load = () => api.teams().then(setTeams).catch((e) => toast.error(String(e)));
+  const [invites,setInvites]=useState<Invitation[]>([]);
+  const load = () => Promise.all([api.teams(),api.invitations()]).then(([t,i])=>{setTeams(t);setInvites(i);}).catch((e) => toast.error(String(e)));
   useEffect(() => {
     void load();
   }, []);
@@ -64,6 +65,16 @@ export function TeamsPage({ user, onLogout }: { user: User; onLogout: () => void
         Une équipe partage des projets entre plusieurs comptes. Les lecteurs consultent, les éditeurs modifient les canevas, les admins gèrent les
         membres et les projets.
       </p>
+      {invites.length>0 && <Card>
+        <CardHeader><CardTitle>Invitations en attente</CardTitle><CardDescription>Dans Plateau uniquement · validité de 7 jours</CardDescription></CardHeader>
+        <CardContent className="grid gap-3">
+          {invites.map(i=><div key={i.id} className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="grow">{i.teamName} · {ROLE_LABEL[i.role]} · {i.incoming?"De "+i.sender:"Pour "+i.email}</span>
+            {i.incoming && <Button size="sm" onClick={()=>act(()=>api.respond(i.id,"accept"))}>Accepter</Button>}
+            <Button size="sm" variant="outline" onClick={()=>act(()=>api.respond(i.id,i.incoming?"decline":"cancel"))}>{i.incoming?"Refuser":"Annuler"}</Button>
+          </div>)}
+        </CardContent>
+      </Card>}
       {!teams ? (
         <Skeleton className="h-40 w-full" />
       ) : teams.length === 0 ? (
@@ -130,7 +141,7 @@ export function TeamsPage({ user, onLogout }: { user: User; onLogout: () => void
               </CardContent>
               {manages(t.role) && (
                 <CardFooter>
-                  <AddMember onAdd={(email, role) => act(() => api.member(t.id, email, role), "Membre ajouté.")} />
+                  <AddMember onAdd={(email, role) => act(() => api.invite(t.id, email, role), "Invitation envoyée dans Plateau.")} />
                 </CardFooter>
               )}
             </Card>
@@ -157,7 +168,7 @@ function AddMember({ onAdd }: { onAdd: (email: string, role: Role) => void }) {
       <Input type="email" required placeholder="Email d'un compte existant" className="min-w-48 flex-1" value={email} onChange={(e) => setEmail(e.target.value)} />
       <RoleSelect value={role} onChange={setRole} label="Rôle du nouveau membre" />
       <Button type="submit" variant="outline">
-        Ajouter
+        Inviter
       </Button>
     </form>
   );

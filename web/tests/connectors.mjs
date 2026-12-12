@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {signup} from "./session.mjs";
 const address="127.0.0.1:38086", origin="http://"+address;
 const server=spawn("target/debug/plateau-server",[],{stdio:"inherit",env:{
-  PLATEAU_ADDR:address,PLATEAU_PUBLIC_URL:origin,
+  TEMPORAL_ADDRESS:"127.0.0.1:37233",PLATEAU_ADDR:address,PLATEAU_PUBLIC_URL:origin,
   DATABASE_URL:"postgres://plateau:plateau@127.0.0.1:35433/plateau"}});
 const headers={"content-type":"application/json"};
 const grants=origin+"/api/connectors";
@@ -64,12 +64,12 @@ try {
   token=await exchange({grant_type:"refresh_token",refresh_token:token.refresh_token});
   assert.ok(token.access_token);
   assert.equal((await call("list_workspaces")).connectorCanEdit,true);
-  assert.ok((await call("list_card_types")).some(k=>k.kind==="form"));
+  assert.ok((await call("list_card_types")).some(k=>k.kind==="manual"));
   const {project,revision}=await call("create_project",{name:"Brouillon MCP"});
   const project_id=project.id;
   const changes=[
     {collection:"zones",id:"z",action:"add",fields:{label:"Entrée",x:0,y:0,width:620,height:300,color:"#115577"}},
-    {collection:"cards",id:"a",action:"add",fields:{kind:"form",label:"Formulaire",x:20,y:60,zoneId:"z"}},
+    {collection:"cards",id:"a",action:"add",fields:{kind:"manual",label:"Manuel",x:20,y:60,zoneId:"z"}},
     {collection:"cards",id:"b",action:"add",fields:{kind:"map_fields",label:"Champs",x:350,y:60,zoneId:"z"}},
     {collection:"wires",id:"w",action:"add",fields:{source:"a",sourcePort:"out",target:"b",targetPort:"in"}}
   ];
@@ -88,6 +88,51 @@ try {
   assert.equal(canvas.wires.length,0);
   assert.equal(canvas.cards.find(c=>c.id==="b").label,"Client");
   assert.ok((await list(a))[0].lastUsedAt);
+  await call("create_team",{name:"Equipe"},true);
+  assert.equal((await a.request(grants+"/"+g.id,{method:"PATCH",headers,body:JSON.stringify({canManage:true,canBounds:true})})).status,204);
+  const team=await call("create_team",{name:"Equipe"});
+  const invite=await call("invite_team_member",{team_id:team.id,email:b.email,role:"reader"});
+  assert.equal((await call("list_invitations"))[0].id,invite.id);
+  assert.equal((await b.request(origin+"/api/invitations/"+invite.id,{method:"POST",headers,body:JSON.stringify({action:"accept"})})).status,204);
+  assert.equal((await call("list_teams"))[0].members.length,2);
+  await call("manage_team_member",{team_id:team.id,email:b.email,role:"editor"});
+  await call("manage_team_member",{team_id:team.id,email:b.email,role:"remove"});
+  const resource=await call("import_environment",{name:"Inventaire",document:{capabilities:[{id:"stock",kind:"resource",name:"Stocks",fields:["ok"]}]}});
+  const pid=(await call("create_project",{name:"Bornes"})).project.id;
+  const arg={project_id:pid};
+  const link={...arg,environment_id:resource.id,link:true};
+  await call("link_environment",link);
+  const palette=await call("get_project_palette",arg);
+  assert.ok(!palette.builtins.includes("postgres"));
+  const source=palette.sources[0].cards[0];
+  assert.equal(source.kind,"source_resource");
+  await call("set_bounded_automation",{...arg,enabled:true});
+  const rev=(await call("get_project",arg)).revision;
+  const chain=[["a","manual",{}],["b",source.kind,source.config],["c","bounds",{review_mode:"adaptive",observe_secs:0,promote_after:1}],["d","verify",{check:"error_rate"}]];
+  const steps=chain.map(([id,kind,config],i)=>({collection:"cards",id,action:"add",fields:{label:id,kind,config,x:300*i,y:0}}));
+  for(let i=1;i<chain.length;i++)steps.push({collection:"wires",id:"w"+i,action:"add",fields:{source:chain[i-1][0],sourcePort:"out",target:chain[i][0],targetPort:"in"}});
+  await call("edit_canvas",{...arg,revision:rev,dry_run:false,changes:steps});
+  const launch=()=>a.request(origin+"/api/projects/"+pid+"/runs",{method:"POST",headers,body:JSON.stringify({trigger:"a",payload:[{ok:true},{ok:true}]})});
+  const run=await launch();
+  assert.ok(run.ok,await run.text());
+  async function check(test){
+    for(let i=0;i<80;i++){
+      const state=await call("get_bounded_automation",arg);
+      if(test(state))return state;
+      await new Promise(resolve=>setTimeout(resolve,150));
+    }
+    throw Error("Contrôle indisponible "+JSON.stringify(await call("get_status",arg)).slice(0,350));
+  }
+  const first=(await check(x=>x.reviews[0]?.pending)).reviews[0];
+  const decision={...arg,review_id:first.id,action:"hold",reason:"Contrôle conforme, maintenir le palier"};
+  await call("review_batch",decision);
+  await call("review_batch",decision,true);
+  const next=(await check(x=>x.reviews[0]?.batch===2)).reviews[0];
+  await call("review_batch",{...decision,review_id:next.id,action:"continue"});
+  await check(x=>x.bounds[0].state.confidence===2);
+  await call("link_environment",{...link,link:false});
+  assert.equal((await launch()).status,400);
+  console.log("OK · équipe, invitation, droits, palette, exécution Temporal, contrôle de deux lots et détachement");
   await edit(a,false);
   await call("create_project",{name:"Refus"},true);
   assert.equal((await a.request(grants+"/"+g.id,{method:"DELETE"})).status,204);

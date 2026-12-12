@@ -86,7 +86,7 @@ export const CardNodeView = memo(({ data, selected }: NodeProps<CardNode>) => {
         </span>
         <div className="card-titles">
           <div className="card-title">{card.label}</div>
-          <div className="card-kind">{kind.label}{card.config.receive === true ? " · réception activée" : ""}
+          <div className="card-kind">{["postgres","storage","queue"].includes(kind.id)?"Stockage interne":kind.label}{["code_python","code_typescript","cloud_inventory","container","http_api"].includes(kind.id) && " · simulé"}{card.config.receive === true ? " · réception activée" : ""}
             {card.kind === "agent" && (card.config.mode === "llm" ? (card.config.lookup_card ? " · 1 outil" : " · modèle") : " · démo")}
           </div>
         </div>
@@ -104,7 +104,7 @@ export const CardNodeView = memo(({ data, selected }: NodeProps<CardNode>) => {
           <strong>{STATUS_LABEL[live.status] ?? live.status}</strong> {live.message}
         </div>
       )}
-      {status === "waiting" && live && onDecide && (
+      {status === "waiting" && live && !live.message.startsWith("Contrôle qualité du lot") && onDecide && (
         <div className="nodrag mt-2 flex gap-1.5">
           <Button size="xs" onClick={() => onDecide(card.id, live.runId, true)}>
             Valider

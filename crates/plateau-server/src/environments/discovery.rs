@@ -20,6 +20,8 @@ pub struct Source {
     pub url: String,
     #[serde(default)]
     pub token: String,
+    #[serde(default)]
+    pub allowed_reads: Vec<String>,
 }
 
 fn keys(v: &Value) -> Vec<&str> {
@@ -223,6 +225,82 @@ pub async fn fetch(source: &Source) -> Result<Value> {
         data.extend_from_slice(&chunk);
     }
     parse(&source.kind, &serde_json::from_slice(&data)?)
+}
+
+impl Source {
+    pub fn allows(&self, id: &str) -> bool {
+        self.allowed_reads.iter().any(|a| a == id)
+            && ((self.kind == "mcp" && id.starts_with("tool:"))
+                || (self.kind == "openapi"
+                    && id.strip_prefix("paths:GET /").is_some_and(|p| {
+                        p.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "/_-.".contains(c))
+                            && !p.contains("..")
+                            && !p.starts_with('/')
+                    })))
+    }
+    pub async fn read(&self, id: &str, args: serde_json::Map<String, Value>) -> Result<Value> {
+        ensure!(self.allows(id), "Opération non autorisée");
+        let mut url = reqwest::Url::parse(&self.url)?;
+        ensure!(
+            url.scheme() == "https"
+                || (url.scheme() == "http"
+                    && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))),
+            "HTTPS requis"
+        );
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        if self.kind == "mcp" {
+            let mut config = StreamableHttpClientTransportConfig::with_uri(self.url.clone());
+            if !self.token.is_empty() {
+                config = config.auth_header(self.token.clone());
+            }
+            let peer = ClientConfig::default()
+                .serve(StreamableHttpClientTransport::with_client(client, config))
+                .await?;
+            let result = peer
+                .call_tool(
+                    rmcp::model::CallToolRequestParams::new(id[5..].to_string())
+                        .with_arguments(args),
+                )
+                .await?;
+            peer.cancel().await?;
+            ensure!(!result.is_error.unwrap_or(false), "Échec de l’outil MCP");
+            return Ok(result
+                .structured_content
+                .unwrap_or_else(|| json!(result.content)));
+        }
+        url.set_path(&id["paths:GET ".len()..]);
+        url.set_query(None);
+        for (k, v) in args {
+            ensure!(
+                v.is_string() || v.is_number() || v.is_boolean(),
+                "Paramètre GET non scalaire"
+            );
+            url.query_pairs_mut().append_pair(
+                &k,
+                &v.as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| v.to_string()),
+            );
+        }
+        let mut req = client.get(url);
+        if !self.token.is_empty() {
+            req = req.bearer_auth(&self.token)
+        }
+        let mut res = req.send().await?;
+        ensure!(res.status().is_success(), "Lecture impossible");
+        let mut bytes = Vec::new();
+        while let Some(chunk) = res.chunk().await? {
+            ensure!(
+                bytes.len() + chunk.len() <= 1_048_576,
+                "Réponse trop longue"
+            );
+            bytes.extend(chunk);
+        }
+        Ok(serde_json::from_slice(&bytes)?)
+    }
 }
 
 #[cfg(test)]

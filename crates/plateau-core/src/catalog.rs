@@ -164,6 +164,11 @@ pub fn catalog() -> Vec<CardKind> {
     let free = CostModel::default();
     let inbound = || field("receive", "Accepter les événements externes", ConfigFieldKind::Bool, json!(false));
     vec![
+        card("manual", Trigger, "Départ manuel", "Démarre avec les données JSON saisies dans le plateau.", "play",
+             vec![],vec![port("out","Événement",Event)],vec![],free,false),
+        card("source_event",Trigger,"Événement associé","Reçoit un événement transmis au point de réception de la carte. Aucun abonnement externe automatique.","trigger",vec![],vec![port("out","Événement",Event)],vec![inbound()],free,false),
+        card("source_resource",Data,"Projection de champs","Extrait des données reçues les champs décrits par la source. Aucune lecture de lignes distantes.","data",vec![port("in","Objet ou liste",Event)],vec![port("out","Lignes",Table)],vec![],free,false),
+        card("source_action",Compute,"Opération du service","Appelle une opération explicitement autorisée sur le serveur avec les champs reçus.","api",vec![port("in","Paramètres",Event)],vec![port("out","Résultat",Event)],vec![],free,false),
         // ---- Déclencheurs
         card("webhook", Trigger, "Webhook", "Reçoit un appel HTTP et émet un événement.", "trigger",
             vec![], vec![port("out", "Requête", Event)],
@@ -292,6 +297,12 @@ pub fn catalog() -> Vec<CardKind> {
         card("bounds", Automation, "Bornes", "Fait passer les éléments par paliers (1, puis 10, puis tous) qui s'élargissent avec les succès.", "lock",
             vec![port("in", "Éléments", Table)], vec![port("out", "Palier", Table)],
             vec![
+                field("review_mode","Contrôle après chaque lot",select(vec![
+                    opt("auto","Moteur seul",None,None),
+                    opt("advice","Avis du modèle, décision humaine",None,None),
+                    opt("review","Validation du lot par le modèle ou un humain",None,None),
+                    opt("adaptive","Validation et ajustement du palier",None,None)
+                ]),json!("auto")),
                 field("tiers", "Paliers", ConfigFieldKind::Text, json!("1, 10, tous")),
                 field("promote_after", "Succès d'affilée pour monter", ConfigFieldKind::Number, json!(2)),
                 field("observe_secs", "Observation entre deux séquences (s)", ConfigFieldKind::Number, json!(3)),

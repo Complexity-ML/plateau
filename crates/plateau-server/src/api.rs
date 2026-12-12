@@ -31,6 +31,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/projects/{id}/sandbox/reset", axum::routing::post(reset_sandbox))
         .route("/api/projects/{id}/bounds/{card}/reset", axum::routing::post(reset_bounds))
         .route("/api/projects/{id}/proposals/{proposal}/decision", axum::routing::post(decide_proposal))
+        .route("/api/projects/{id}/reviews",get(crate::quality::reviews))
+        .route("/api/projects/{id}/reviews/{review}",axum::routing::post(crate::quality::human))
         .route("/api/projects/{id}/canvas", get(canvas))
         .route("/api/projects/{id}/cost", get(cost))
         .route("/ws/{id}", get(ws))
@@ -86,7 +88,7 @@ async fn list_projects(State(s): State<AppState>, Extension(me): Extension<Accou
 }
 
 /// Tableau de bord : état de chaque projet accessible et dernières exécutions.
-async fn dashboard(State(s): State<AppState>, Extension(me): Extension<Account>) -> ApiResult<Json<serde_json::Value>> {
+pub async fn dashboard(State(s): State<AppState>, Extension(me): Extension<Account>) -> ApiResult<Json<serde_json::Value>> {
     let rows = sqlx::query(
         "WITH mine AS (SELECT p.id, p.name FROM projects p WHERE archived_at IS NULL AND project_role(p, $1) IS NOT NULL)
          SELECT m.id,
@@ -196,6 +198,9 @@ pub async fn check_run(s: &AppState, id: Uuid, trigger: &str, payload: &serde_js
     let room = s.rooms.get(id).await?;
     let canvas = room.with_doc(snapshot::canvas);
     let plan = engine::build(&canvas, trigger, payload).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
+    for card in plan.steps.iter().filter(|c|c.kind.starts_with("source_")){
+        crate::environments::palette::resolve(&s.db,id,card).await.map_err(|e|ApiError(StatusCode::BAD_REQUEST,e.to_string()))?;
+    }
     for agent in plan.steps.iter().filter(|c| c.kind == "agent") {
         if let Some(table) = agent.config.get("lookup_card").and_then(|v|v.as_str()).filter(|v| !v.is_empty()) {
             if !canvas.cards.iter().any(|c| c.id == table && c.kind == "postgres") {
@@ -223,7 +228,7 @@ pub(crate) async fn launch(s: &AppState, id: Uuid, trigger: &str, payload: serde
     }
     let (_, canvas, plan) = check_run(s, id, trigger, &payload).await?;
     if external && !plan.card(trigger).is_some_and(|c| {
-        matches!(c.kind.as_str(), "form" | "webhook" | "inbound_email") && c.config.get("receive").and_then(|v| v.as_bool()) == Some(true)
+        matches!(c.kind.as_str(), "form" | "webhook" | "inbound_email" | "source_event") && c.config.get("receive").and_then(|v| v.as_bool()) == Some(true)
     }) {
         return Err(ApiError(StatusCode::FORBIDDEN, "Réception inactive pour cette carte".into()));
     }

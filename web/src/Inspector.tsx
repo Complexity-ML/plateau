@@ -13,7 +13,7 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { api, euro, type Catalog, type SandboxSummary } from "./api";
+import { api, euro, type Palette, type Review, type Catalog, type SandboxSummary } from "./api";
 import type { BoundsLive, CanvasDoc, CardLive, RunEntry } from "./collab";
 import { suggestions } from "./bindings";
 import { DEFAULT_PAYLOAD } from "./demo";
@@ -196,7 +196,31 @@ const RUN_TONE: Record<string, string> = {
   running: "border-blue-300 dark:border-blue-900",
 };
 
+function BatchReviews({project,card}:{project:string;card:string}){
+ const [rows,setRows]=useState<Review[]>([]);
+ const [error,setError]=useState("");
+ useEffect(()=>{
+   let active=true;
+   const refresh=()=>api.reviews(project).then(list=>{if(active)setRows(list.filter(r=>r.cardId===card))}).catch(e=>{if(active)setError(String(e))});
+   void refresh();
+   const t=setInterval(refresh,3000);
+   return ()=>{active=false;clearInterval(t)};
+ },[project,card]);
+ return <>{error && <Note warn>{error}</Note>}
+ {rows.slice(0,8).map(r=><div key={r.id} className="space-y-2 rounded-md border p-3 text-xs">
+    <strong>Lot {r.batch} · {r.evidence.size} éléments · palier {r.evidence.tier}</strong>
+    <p>{r.evidence.checks.map(v=>v.processed+" vérifiés, "+v.errors+" erreur(s)").join(" · ")} · {r.evidence.remaining} restants</p>
+    {r.recommendation && <p>Avis · {r.recommendation.reason}</p>}
+    {r.pending?<div className="flex flex-wrap gap-2">
+      {["continue","stop"].map(action=><Button key={action} size="sm" variant="outline" onClick={async()=>{
+        try{await api.review(project,r.id,action);setRows(old=>old.filter(x=>x.id!==r.id));setError("")}catch(e){setError(String(e))}
+      }}>{action==="continue"?"Valider":"Arrêter"}</Button>)}
+    </div>:<p>{r.decision??"Terminé"} · {r.reason}</p>}
+ </div>)}</>
+}
+
 export function CardInspector({
+  palette,
   cd,
   card,
   catalog,
@@ -209,6 +233,7 @@ export function CardInspector({
   onError,
 }: {
   cd: CanvasDoc;
+  palette?:Palette;
   card: CardInstance;
   catalog: Catalog;
   cost?: number;
@@ -221,6 +246,8 @@ export function CardInspector({
 }) {
   const kind = catalog.cards.find((c) => c.id === card.kind);
   if (!kind) return <Panel>Type de carte inconnu : {card.kind}</Panel>;
+  const source=palette?.sources.find(s=>s.id===card.config.environmentId);
+  const capability=source?.cards.find(c=>c.config.capabilityId===card.config.capabilityId);
   const paths = suggestions(cd, card);
   const patch = (key: string, value: unknown) => cd.patchCard(card.id, { config: { ...card.config, [key]: value } });
   const demo = card.kind === "agent" && card.config.mode !== "llm";
@@ -243,7 +270,11 @@ export function CardInspector({
           </div>
         </div>
       </div>
-      <Note>{kind.description}</Note>
+      <Note>{card.kind==="postgres"?"Les données restent dans le stockage interne du projet.":kind.description}</Note>
+      {card.kind.startsWith("source_") && (capability?.kind===card.kind ?
+        <Note>{source?.name} · {capability.mode} {capability.fields?.join(", ")}</Note> :
+        <Note warn>Source ou opération indisponible. Vérifiez les associations du projet.</Note>)}
+      {card.kind==="bounds" && <BatchReviews project={projectId} card={card.id}/>}
       {kind.writes_externally && <Note warn>Action simulée. Ajoutez une carte Validation humaine pour demander un accord.</Note>}
 
       <Heading>Coût estimé</Heading>
@@ -328,9 +359,10 @@ export function CardInspector({
           </Note>
         </>
       )}
-      {["form", "webhook", "inbound_email"].includes(kind.id) && (
+      {["form", "webhook", "inbound_email", "source_event"].includes(kind.id) && (
         <>
           <Heading>Réception serveur à serveur</Heading>
+          {!palette?.inbound && <Note warn>Réception désactivée sur cette instance. Test manuel uniquement.</Note>}
           <pre className="sample">{location.origin + "/api/inbound/" + projectId + "/" + encodeURIComponent(card.id)}</pre>
           <Note>POST JSON ou formulaire encodé. Le serveur source doit fournir le jeton Bearer de l’instance. Ne le placez jamais dans une page publique.</Note>
           {location.protocol !== "https:" && <Note warn>Utilisez HTTPS avant toute transmission hors de la machine locale.</Note>}

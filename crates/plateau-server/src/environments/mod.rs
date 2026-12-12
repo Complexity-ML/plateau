@@ -1,5 +1,6 @@
 //! Registre commun à l'instance. Aucune dépendance au canevas ou à Temporal.
 mod discovery;
+pub mod palette;
 use crate::accounts::Account;
 use axum::Extension;
 use crate::{
@@ -20,6 +21,7 @@ use uuid::Uuid;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/api/projects/{id}/palette",get(palette::list))
         .route("/api/sources/{key}", put(push))
         .route("/api/environments", get(list).post(import))
         .route(
@@ -65,9 +67,9 @@ async fn detail(Extension(me):Extension<Account>,State(s): State<AppState>, Path
 }
 
 #[derive(Deserialize)]
-struct Import {
-    name: String,
-    document: Value,
+pub struct Import {
+    pub name: String,
+    pub document: Value,
 }
 fn validate(body: &Import) -> ApiResult<(&str, Value)> {
     if body.name.trim().is_empty() || body.name.len() > 120 {
@@ -85,7 +87,7 @@ fn validate(body: &Import) -> ApiResult<(&str, Value)> {
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok((kind, data))
 }
-async fn import(Extension(me):Extension<Account>,State(s): State<AppState>, Json(body): Json<Import>) -> ApiResult<Json<Value>> {
+pub async fn import(Extension(me):Extension<Account>,State(s): State<AppState>, Json(body): Json<Import>) -> ApiResult<Json<Value>> {
     let (kind, data) = validate(&body)?;
     let id = Uuid::new_v4();
     let result=sqlx::query("INSERT INTO environments(id,name,kind,capabilities,revision,synced_at,owner_id) SELECT $1,$2,$3,$4,1,now(),$5 WHERE (SELECT count(*) FROM environments WHERE owner_id=$5)<100")
@@ -99,7 +101,7 @@ async fn import(Extension(me):Extension<Account>,State(s): State<AppState>, Json
     Ok(Json(json!({"id":id})))
 }
 
-async fn replace(Extension(me):Extension<Account>,
+pub async fn replace(Extension(me):Extension<Account>,
     State(s): State<AppState>,
     Path(id): Path<Uuid>,
     Json(body): Json<Import>,
@@ -113,7 +115,7 @@ async fn replace(Extension(me):Extension<Account>,
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn remove(Extension(me):Extension<Account>,State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+pub async fn remove(Extension(me):Extension<Account>,State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let result = sqlx::query("DELETE FROM environments WHERE id=$1 AND source_key IS NULL AND owns_environment(environments,$2)").bind(id).bind(me.id)
         .execute(&s.db)
         .await?;
@@ -122,7 +124,7 @@ async fn remove(Extension(me):Extension<Account>,State(s): State<AppState>, Path
     }
     Ok(StatusCode::NO_CONTENT)
 }
-async fn link(Extension(me):Extension<Account>,
+pub async fn link(Extension(me):Extension<Account>,
     State(s): State<AppState>,
     Path((project, id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<StatusCode> {
@@ -135,7 +137,7 @@ async fn link(Extension(me):Extension<Account>,
     }
     Ok(StatusCode::NO_CONTENT)
 }
-async fn unlink(
+pub async fn unlink(
     State(s): State<AppState>,
     Path((project, id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<StatusCode> {

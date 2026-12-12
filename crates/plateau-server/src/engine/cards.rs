@@ -40,7 +40,11 @@ fn cfg<'a>(card: &'a CardInstance, key: &str, default: &'a str) -> &'a str {
 
 pub async fn run(db: &PgPool, project: Uuid, card: &CardInstance, input: Value) -> anyhow::Result<CardOutcome> {
     Ok(match card.kind.as_str() {
-        "webhook" | "schedule" | "form" | "inbound_email" => CardOutcome::ok("Déclenché", "out", input),
+        "source_event"|"source_resource"|"source_action"=>{
+            let value=crate::environments::palette::execute(db,project,card,input).await?;
+            CardOutcome::ok("Données traitées","out",value)
+        }
+        "manual" | "webhook" | "schedule" | "form" | "inbound_email" => CardOutcome::ok("Déclenché", "out", input),
         "postgres" => {
             insert_row(db, project, &card.id, &input).await?;
             let rows = latest_rows(db, project, &card.id, 20).await?;

@@ -45,6 +45,7 @@ pub struct Decision {
 pub struct FlowWorkflow {
     stop: Option<String>,
     decisions: BTreeMap<String, bool>,
+    reviews:BTreeMap<Uuid,String>,
     /// Une séquence bornée s'est arrêtée sur incident pendant cette exécution.
     incident: bool,
 }
@@ -87,6 +88,11 @@ impl FlowWorkflow {
     #[signal]
     pub fn decide(&mut self, _ctx: &mut SyncWorkflowContext<Self>, d: Decision) {
         self.decisions.insert(d.card_id, d.approved);
+    }
+
+    #[signal]
+    pub fn review(&mut self,_ctx:&mut SyncWorkflowContext<Self>,d:(Uuid,String)){
+        self.reviews.entry(d.0).or_insert(d.1);
     }
 
     #[query]
@@ -258,6 +264,7 @@ async fn bounded(
         remaining: items.len() - processed,
     };
 
+    let mode=input.plan.card(bounds_id).and_then(|c|c.config.get("review_mode")).and_then(Value::as_str).unwrap_or("auto");
     let mut processed = 0usize;
     let mut sequences = 0u32;
     let mut saved_eur = 0.0f64;
@@ -329,6 +336,10 @@ async fn bounded(
         processed += n;
         sequences += 1;
 
+        let checks:Vec<_>=verifies.iter().filter_map(|id|outputs.get(&(id.clone(),"out".into()))).cloned().collect();
+        if mode!="auto" && (checks.is_empty() || checks.len()!=verifies.len() || checks.iter().any(|v|v["processed"].as_u64().unwrap_or(0)==0)){
+            seq_incident.get_or_insert_with(||"Aucune preuve de vérification complète du lot".into());
+        }
         if let Some(reason) = seq_incident {
             let action = state.record_incident(policy, reason.clone());
             ctx.execute_activity(Activities::save_bounds, save(&state, processed), opts()).await?;
@@ -341,7 +352,25 @@ async fn bounded(
             break;
         }
 
-        let promoted = state.record_success(policy, format!("Séquence de {n} réussie"));
+        let mut action=String::new();
+        if mode!="auto"{
+            let proof=json!({"mode":mode,"tier":tier,"size":n,"processed":processed,"remaining":items.len()-processed,
+                "checks":checks,"confidence":state.confidence,"streak":state.streak,"policy":policy});
+            let review=ctx.execute_activity(Activities::request_review,(input.project,input.run_id.clone(),bounds_id.to_owned(),sequences,proof),opts()).await?;
+            report(ctx,input,bounds_id,"waiting",format!("Contrôle qualité du lot {sequences}"),BTreeMap::new()).await?;
+            ctx.wait_condition(|s|s.stop.is_some()||s.reviews.contains_key(&review)).await?;
+            if let Some(reason)=stopped(ctx){halted=Some(Halt::Stopped(reason));break;}
+            action=ctx.state_mut(|s|s.reviews.remove(&review)).unwrap_or_default();
+            if !matches!(action.as_str(),"hold"|"reduce"|"continue"){halted=Some(Halt::Stopped("Lot refusé".into()));break;}
+        }
+        let previous=state.tier;
+        let mut promoted = state.record_success(policy, format!("Séquence de {n} réussie"));
+        if matches!(action.as_str(),"hold"|"reduce"){
+            if promoted{state.history.pop();}
+            state.tier=if action=="reduce"{previous.saturating_sub(1)}else{previous};
+            state.streak=0;
+            promoted=false;
+        }
         ctx.execute_activity(Activities::save_bounds, save(&state, processed), opts()).await?;
         if promoted {
             report(ctx, input, bounds_id, "running", format!("Confiance gagnée : palier {}", state.tier_label(policy)), BTreeMap::new()).await?;

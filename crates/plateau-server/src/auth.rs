@@ -34,6 +34,8 @@ pub struct McpUser {
     pub email: String,
     pub client: String,
     pub can_edit: bool,
+    pub can_manage: bool,
+    pub can_bounds: bool,
 }
 
 /// Réglages publics : l'URL par laquelle Claude et ChatGPT joignent ce serveur (HTTPS en production).
@@ -381,7 +383,7 @@ fn consent_form(s: &AppState, p: &AuthorizeParams, client: &str, error: Option<&
 <ul><li>lire vos projets, leurs cartes, leur état, leurs erreurs et leurs coûts ;</li>
 <li>proposer des exécutions, que vous validez ensuite dans Plateau ;</li>
 <li>arrêter des exécutions en cours.</li></ul>
-<p>La création de projets et la modification des plateaux sont désactivées par défaut. Vous pouvez les autoriser ou retirer cet accès dans Connecteurs.</p>
+<p>L’édition des plateaux et la gestion des équipes, projets et sources sont désactivées par défaut. Vous pouvez les autoriser ou retirer cet accès dans Connecteurs.</p>
 <p class="muted">Aucune clé API n'est demandée : le modèle tourne avec votre abonnement {client}.</p>
 {err}
 {login}"#,
@@ -630,7 +632,7 @@ pub async fn require_token(State(s): State<AppState>, mut req: Request, next: Ne
     };
     let Some(token) = bearer else { return unauthorized(false) };
     let row = sqlx::query(
-        "SELECT t.user_id, t.resource, t.grant_id, g.can_edit, u.email, coalesce(c.name, 'Assistant') AS client
+        "SELECT t.user_id, t.resource, t.grant_id, g.can_edit, g.can_manage, g.can_bounds, u.email, coalesce(c.name, 'Assistant') AS client
          FROM oauth_tokens t JOIN mcp_grants g ON g.id=t.grant_id JOIN users u ON u.id = t.user_id JOIN oauth_clients c ON c.id = t.client_id
          WHERE t.token_hash = $1 AND t.kind = 'access' AND t.expires_at > now()",
     )
@@ -646,7 +648,7 @@ pub async fn require_token(State(s): State<AppState>, mut req: Request, next: Ne
     }
     let _ = sqlx::query("UPDATE mcp_grants SET last_used_at=now() WHERE id=$1 AND (last_used_at IS NULL OR last_used_at < now()-interval '1 minute')")
         .bind(row.get::<Uuid,_>("grant_id")).execute(&s.db).await;
-    req.extensions_mut().insert(McpUser { can_edit: row.get("can_edit"), id: row.get("user_id"), email: row.get("email"), client: row.get("client") });
+    req.extensions_mut().insert(McpUser { can_bounds:row.get("can_bounds"), can_manage:row.get("can_manage"), can_edit: row.get("can_edit"), id: row.get("user_id"), email: row.get("email"), client: row.get("client") });
     next.run(req).await
 }
 

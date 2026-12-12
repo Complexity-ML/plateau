@@ -106,6 +106,11 @@ impl Engine {
             .map_err(|e| anyhow::anyhow!("{e}"))
     }
 
+    pub async fn review(&self,wf:&str,id:Uuid,action:&str)->anyhow::Result<()>{
+        self.client().await?.get_workflow_handle::<FlowWorkflow>(wf)
+        .signal(FlowWorkflow::review,(id,action.to_owned()),WorkflowSignalOptions::default()).await.map_err(|e|anyhow::anyhow!("{e}"))
+    }
+
     pub async fn decide(&self, workflow_id: &str, card_id: &str, approved: bool) -> anyhow::Result<()> {
         let client = self.client().await?;
         client

@@ -1,0 +1,47 @@
+# Tout Plateau en une commande :  docker compose up --build   puis  http://localhost:8080
+services:
+  plateau:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: postgres://plateau:plateau@postgres:5432/plateau
+      # Utilisé par le moteur d'exécution (semaines 5 à 8 de la feuille de route).
+      TEMPORAL_ADDRESS: temporal:7233
+    depends_on:
+      postgres:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: plateau
+      POSTGRES_PASSWORD: plateau
+      POSTGRES_DB: plateau
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U plateau"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Serveur Temporal de développement (avec son interface sur http://localhost:8233).
+  temporal:
+    image: temporalio/temporal:1.10.2
+    user: root  # le volume /data appartient à root
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--ui-ip", "0.0.0.0", "--db-filename", "/data/temporal.db"]
+    volumes:
+      - temporaldata:/data
+    ports:
+      - "7233:7233"
+      - "8233:8233"
+
+volumes:
+  pgdata:
+  temporaldata:

@@ -1,0 +1,35 @@
+import { memo } from "react";
+import { BaseEdge, getBezierPath, type Edge, type EdgeProps } from "@xyflow/react";
+
+export type TypedEdgeData = { color: string; live: boolean; bundle?: number };
+export type TypedEdge = Edge<TypedEdgeData, "typed">;
+
+/** Fil typé : couleur du type de donnée, paquets animés quand l'aperçu du flux est actif. */
+export const TypedEdgeView = memo((props: EdgeProps<TypedEdge>) => {
+  const { id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected } = props;
+  const [path, lx, ly] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  const color = data?.color ?? "#999";
+  const width = data?.bundle ? Math.min(2 + data.bundle * 1.5, 9) : 2.2;
+  return (
+    <>
+      <BaseEdge
+        id={id}
+        path={path}
+        style={{ stroke: color, strokeWidth: selected ? width + 1.5 : width, opacity: data?.bundle ? 0.7 : 1 }}
+        label={data?.bundle && data.bundle > 1 ? `${data.bundle} fils` : undefined}
+        labelX={lx}
+        labelY={ly}
+        labelStyle={{ fontSize: 11, fontWeight: 600, fill: color }}
+        labelBgStyle={{ fill: "#fff" }}
+        labelBgPadding={[6, 3]}
+        labelBgBorderRadius={8}
+      />
+      {data?.live &&
+        [0, 0.55, 1.1].map((begin) => (
+          <circle key={begin} r={4.5} fill={color} stroke="#fff" strokeWidth={2}>
+            <animateMotion dur="1.65s" repeatCount="indefinite" begin={`${begin}s`} path={path} />
+          </circle>
+        ))}
+    </>
+  );
+});

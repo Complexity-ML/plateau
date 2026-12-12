@@ -1,0 +1,21 @@
+[package]
+name = "plateau-server"
+description = "Plateau: serveur Axum (API, synchro Yjs, persistance Postgres)"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+plateau-core = { path = "../plateau-core" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow = "1"
+axum = { version = "0.8", features = ["ws", "macros"] }
+futures = "0.3"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "migrate", "macros"] }
+chrono = { version = "0.4", features = ["serde"] }
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.7", features = ["cors", "fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+yrs = { version = "0.28", features = ["sync"] }

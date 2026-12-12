@@ -1,0 +1,278 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use ts_rs::TS;
+
+use crate::cost::CostModel;
+use crate::wires::PortType;
+
+/// Famille de carte (couleur de l'icône, rangement dans la palette).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum CardFamily {
+    Trigger,
+    Data,
+    Compute,
+    Agent,
+    Logic,
+    Output,
+}
+
+impl CardFamily {
+    pub fn label(self) -> &'static str {
+        match self {
+            CardFamily::Trigger => "Déclencheurs",
+            CardFamily::Data => "Données",
+            CardFamily::Compute => "Calcul",
+            CardFamily::Agent => "Agents",
+            CardFamily::Logic => "Logique",
+            CardFamily::Output => "Sorties",
+        }
+    }
+}
+
+/// Une entrée ou une sortie de carte.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PortSpec {
+    pub id: String,
+    pub label: String,
+    pub port_type: PortType,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SelectOption {
+    pub value: String,
+    pub label: String,
+    /// Coût fixe mensuel ajouté quand cette option est choisie.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub monthly_eur: Option<f64>,
+    /// Coût pour 1 000 exécutions ajouté quand cette option est choisie.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub per_1k_runs_eur: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[ts(export)]
+pub enum ConfigFieldKind {
+    Text,
+    LongText,
+    Number,
+    Bool,
+    Code { language: String },
+    Secret,
+    Select { options: Vec<SelectOption> },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConfigField {
+    pub key: String,
+    pub label: String,
+    pub kind: ConfigFieldKind,
+    #[ts(type = "unknown")]
+    pub default: Value,
+}
+
+/// Définition d'un type de carte dans le catalogue.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CardKind {
+    pub id: String,
+    pub family: CardFamily,
+    pub label: String,
+    pub description: String,
+    pub icon: String,
+    pub inputs: Vec<PortSpec>,
+    pub outputs: Vec<PortSpec>,
+    pub config: Vec<ConfigField>,
+    pub cost: CostModel,
+    /// La carte écrit vers l'extérieur (paiement, envoi, suppression) : approbation par défaut.
+    pub writes_externally: bool,
+}
+
+fn port(id: &str, label: &str, t: PortType) -> PortSpec {
+    PortSpec { id: id.into(), label: label.into(), port_type: t }
+}
+
+fn field(key: &str, label: &str, kind: ConfigFieldKind, default: Value) -> ConfigField {
+    ConfigField { key: key.into(), label: label.into(), kind, default }
+}
+
+fn opt(value: &str, label: &str, monthly: Option<f64>, per_1k: Option<f64>) -> SelectOption {
+    SelectOption { value: value.into(), label: label.into(), monthly_eur: monthly, per_1k_runs_eur: per_1k }
+}
+
+fn select(options: Vec<SelectOption>) -> ConfigFieldKind {
+    ConfigFieldKind::Select { options }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn card(
+    id: &str,
+    family: CardFamily,
+    label: &str,
+    description: &str,
+    icon: &str,
+    inputs: Vec<PortSpec>,
+    outputs: Vec<PortSpec>,
+    config: Vec<ConfigField>,
+    cost: CostModel,
+    writes_externally: bool,
+) -> CardKind {
+    CardKind {
+        id: id.into(),
+        family,
+        label: label.into(),
+        description: description.into(),
+        icon: icon.into(),
+        inputs,
+        outputs,
+        config,
+        cost,
+        writes_externally,
+    }
+}
+
+/// Le catalogue des cartes de la v1 (voir « Périmètre du MVP » dans le doc produit).
+///
+/// Les prix sont des estimations de départ, à recaler sur les grilles publiques des clouds.
+pub fn catalog() -> Vec<CardKind> {
+    use CardFamily::*;
+    use PortType::*;
+    let free = CostModel::default();
+    vec![
+        // ---- Déclencheurs
+        card("webhook", Trigger, "Webhook", "Reçoit un appel HTTP et émet un événement.", "trigger",
+            vec![], vec![port("out", "Requête", Event)],
+            vec![field("path", "Chemin", ConfigFieldKind::Text, json!("/hooks/nouveau"))],
+            CostModel { per_1k_runs_eur: 0.02, ..free }, false),
+        card("schedule", Trigger, "Horaire", "Déclenche le flux à intervalle régulier.", "trigger",
+            vec![], vec![port("out", "Tic", Event)],
+            vec![field("cron", "Expression cron", ConfigFieldKind::Text, json!("0 * * * *"))],
+            free, false),
+        card("form", Trigger, "Formulaire", "Formulaire public dont chaque envoi devient un événement.", "trigger",
+            vec![], vec![port("out", "Réponse", Event)],
+            vec![field("title", "Titre", ConfigFieldKind::Text, json!("Nous contacter"))],
+            CostModel { per_1k_runs_eur: 0.02, ..free }, false),
+        // ---- Données
+        card("postgres", Data, "Base Postgres", "Base relationnelle managée.", "data",
+            vec![port("in", "Écriture", Event)], vec![port("rows", "Lignes", Table)],
+            vec![field("size", "Taille", select(vec![
+                opt("s", "S · 1 vCPU, 2 Go", Some(15.0), None),
+                opt("m", "M · 2 vCPU, 8 Go", Some(60.0), None),
+                opt("l", "L · 4 vCPU, 16 Go", Some(140.0), None),
+            ]), json!("s"))],
+            free, false),
+        card("storage", Data, "Stockage de fichiers", "Stockage objet compatible S3.", "data",
+            vec![port("in", "Dépôt", Event)], vec![port("files", "Fichiers", File)],
+            vec![field("gb", "Volume estimé (Go)", ConfigFieldKind::Number, json!(50))],
+            CostModel { per_gb_month_eur: 0.02, ..free }, false),
+        card("queue", Data, "File de messages", "File qui découple les étapes et transforme un lot en événements.", "queue",
+            vec![port("in", "Entrée", Table)], vec![port("out", "Message", Event)],
+            vec![],
+            CostModel { base_monthly_eur: 5.0, per_1k_runs_eur: 0.01, ..free }, false),
+        // ---- Calcul
+        card("code_typescript", Compute, "Code TypeScript", "Fonction TypeScript en bac à sable.", "compute",
+            vec![port("in", "Entrée", Message)], vec![port("out", "Sortie", Table)],
+            vec![field("code", "Code", ConfigFieldKind::Code { language: "typescript".into() },
+                json!("export default async function (input) {\n  return input;\n}\n"))],
+            CostModel { per_1k_runs_eur: 0.05, ..free }, false),
+        card("code_python", Compute, "Code Python", "Fonction Python en bac à sable.", "compute",
+            vec![port("in", "Entrée", File)], vec![port("out", "Sortie", Table)],
+            vec![field("code", "Code", ConfigFieldKind::Code { language: "python".into() },
+                json!("def main(input):\n    return input\n"))],
+            CostModel { per_1k_runs_eur: 0.05, ..free }, false),
+        card("container", Compute, "Conteneur", "Service long qui tourne à partir d'une image.", "compute",
+            vec![port("in", "Requête", Event)], vec![port("out", "Réponse", Event)],
+            vec![
+                field("image", "Image", ConfigFieldKind::Text, json!("ghcr.io/acme/service:latest")),
+                field("size", "Taille", select(vec![
+                    opt("s", "S · 0,5 vCPU", Some(8.0), None),
+                    opt("m", "M · 1 vCPU", Some(18.0), None),
+                    opt("l", "L · 2 vCPU", Some(36.0), None),
+                ]), json!("s")),
+            ],
+            free, false),
+        // ---- Agents
+        card("agent", Agent, "Agent", "Agent avec consigne, outils et garde-fous (budget, limites, approbations).", "agent",
+            vec![port("in", "Contexte", Event)], vec![port("out", "Réponse", Message)],
+            vec![
+                field("prompt", "Consigne", ConfigFieldKind::LongText, json!("Tu tries les tickets de support.")),
+                field("model", "Modèle", select(vec![
+                    opt("small", "Petit modèle", None, Some(1.0)),
+                    opt("medium", "Modèle moyen", None, Some(6.0)),
+                    opt("large", "Grand modèle", None, Some(30.0)),
+                ]), json!("medium")),
+                field("budget_eur_day", "Budget max par jour (€)", ConfigFieldKind::Number, json!(20)),
+                field("max_steps", "Étapes max", ConfigFieldKind::Number, json!(8)),
+            ],
+            free, false),
+        card("human_approval", Agent, "Validation humaine", "Met le flux en pause jusqu'à la décision d'une personne.", "human",
+            vec![port("in", "À valider", Message)], vec![port("approved", "Validé", Message)],
+            vec![field("approvers", "Qui valide", ConfigFieldKind::Text, json!("support@exemple.fr"))],
+            free, false),
+        // ---- Logique
+        card("condition", Logic, "Condition", "Oriente le flux selon une règle.", "flow",
+            vec![port("in", "Entrée", Message)],
+            vec![port("yes", "Oui", Message), port("no", "Non", Message)],
+            vec![field("rule", "Règle", ConfigFieldKind::Text, json!("input.priority == \"haute\""))],
+            free, false),
+        card("loop", Logic, "Boucle", "Répète les cartes suivantes pour chaque ligne.", "flow",
+            vec![port("in", "Lignes", Table)], vec![port("item", "Élément", Event)],
+            vec![], free, false),
+        card("wait", Logic, "Attente", "Attend une durée avant de continuer.", "flow",
+            vec![port("in", "Entrée", Event)], vec![port("out", "Sortie", Event)],
+            vec![field("duration", "Durée", ConfigFieldKind::Text, json!("10m"))],
+            free, false),
+        // ---- Sorties
+        card("http_api", Output, "API HTTP", "Expose le résultat comme route d'API.", "api",
+            vec![port("in", "Données", Table)], vec![],
+            vec![field("route", "Route", ConfigFieldKind::Text, json!("GET /v1/tickets"))],
+            CostModel { base_monthly_eur: 3.0, per_1k_runs_eur: 0.03, ..free }, false),
+        card("email", Output, "Email", "Envoie un email.", "out",
+            vec![port("in", "Contenu", Message)], vec![],
+            vec![
+                field("to", "Destinataire", ConfigFieldKind::Text, json!("client@exemple.fr")),
+                field("subject", "Objet", ConfigFieldKind::Text, json!("Votre demande")),
+            ],
+            CostModel { per_1k_runs_eur: 0.10, ..free }, true),
+        card("slack", Output, "Slack", "Publie un message dans un canal Slack.", "out",
+            vec![port("in", "Message", Message)], vec![],
+            vec![field("channel", "Canal", ConfigFieldKind::Text, json!("#support"))],
+            free, true),
+    ]
+}
+
+pub fn find(id: &str) -> Option<CardKind> {
+    catalog().into_iter().find(|c| c.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn ids_are_unique() {
+        let ids: Vec<_> = catalog().into_iter().map(|c| c.id).collect();
+        let set: HashSet<_> = ids.iter().collect();
+        assert_eq!(ids.len(), set.len());
+    }
+
+    #[test]
+    fn select_defaults_are_valid_options() {
+        for c in catalog() {
+            for f in c.config {
+                if let ConfigFieldKind::Select { options } = f.kind {
+                    let d = f.default.as_str().unwrap();
+                    assert!(options.iter().any(|o| o.value == d), "{}.{}", c.id, f.key);
+                }
+            }
+        }
+    }
+}

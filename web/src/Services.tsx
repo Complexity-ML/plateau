@@ -23,7 +23,7 @@ type Source = {
   syncedAt:string|null; revision:number; error:string|null; projects:string[];
 };
 type Item = { id:string; name:string; kind:string; description?:string; state?:string; fields?:string[]; related?:string[]; access?:string };
-const names = new Map(Object.entries({postgres:"PostgreSQL",mysql:"MySQL / MariaDB",resource:"Données",action:"Opération",event:"Événement",prompt:"Consigne",openapi:"API",mcp:"Serveur MCP",manifest:"Description",push:"Connecteur local"}));
+const names = new Map(Object.entries({postgres:"PostgreSQL",mysql:"MySQL / MariaDB",smtp:"Envoi d’emails",s3:"Stockage de fichiers",resource:"Données",action:"Opération",event:"Événement",prompt:"Consigne",openapi:"API",mcp:"Serveur MCP",manifest:"Description",push:"Connecteur local"}));
 const label = (key:string)=>names.get(key) ?? key;
 function localFields(fileName:string,text:string){
   let fields:string[];
@@ -150,13 +150,21 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
   const isDb=kind==="postgres"||kind==="mysql";
-  const ready=name.trim()&&(isDb?db.host.trim()&&db.database.trim()&&db.user.trim():url.trim()&&(!["header","query"].includes(authMode)||authName.trim())&&(authMode!=="basic"||login.trim()));
+  const [mail,setMail]=useState({host:"",port:"",user:"",from:"",tls:"starttls"});
+  const [store,setStore]=useState({endpoint:"",bucket:"",region:"",key:""});
+  const ready=name.trim()&&(
+    kind==="smtp"?mail.host.trim()&&mail.from.trim():
+    kind==="s3"?store.endpoint.trim()&&store.bucket.trim()&&store.key.trim()&&token:
+    isDb?db.host.trim()&&db.database.trim()&&db.user.trim():
+    url.trim()&&(!["header","query"].includes(authMode)||authName.trim())&&(authMode!=="basic"||login.trim()));
   async function save(){
     setBusy(true);setError("");
     try{
       const secret=authMode==="none"?"":authMode==="basic"?login+":"+token:token;
       const auth={mode:authMode==="none"?"":authMode,name:authName.trim()};
-      const body=isDb?{name,kind,token,host:db.host,port:db.port?Number(db.port):undefined,database:db.database,user:db.user}:{name,kind,url,token:secret,auth};
+      const body=kind==="smtp"?{name,kind,token,host:mail.host,port:mail.port?Number(mail.port):undefined,user:mail.user,from:mail.from,tls:mail.tls}:
+        kind==="s3"?{name,kind,token,endpoint:store.endpoint,bucket:store.bucket,region:store.region,user:store.key}:
+        isDb?{name,kind,token,host:db.host,port:db.port?Number(db.port):undefined,database:db.database,user:db.user}:{name,kind,url,token:secret,auth};
       const data=await request<{id:string;total:number;auth?:{mode:string;name:string}}>("services","POST",body);
       toast.success(`« ${name} » connecté · ${data.total} opération${data.total>1?"s":""} trouvée${data.total>1?"s":""}`+(authMode==="auto"&&data.auth?.mode?` · identification : ${AUTH_LABEL[data.auth.mode]??data.auth.mode}`:""));
       saved(data.id);
@@ -178,6 +186,8 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
               <SelectContent>
                 <SelectItem value="postgres">Base de données PostgreSQL</SelectItem>
                 <SelectItem value="mysql">Base de données MySQL ou MariaDB</SelectItem>
+                <SelectItem value="smtp">Envoi d’emails (serveur SMTP)</SelectItem>
+                <SelectItem value="s3">Stockage de fichiers (compatible S3 : OVH, Scaleway, AWS…)</SelectItem>
                 <SelectItem value="openapi">Application en ligne (document OpenAPI 3 en JSON)</SelectItem>
                 <SelectItem value="mcp">Serveur MCP (HTTP)</SelectItem>
               </SelectContent>
@@ -187,7 +197,65 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
             <FieldLabel htmlFor="svc-name">Nom</FieldLabel>
             <Input id="svc-name" value={name} onChange={e=>setName(e.target.value)} maxLength={120} required placeholder="Ex. Boutique, CRM, Stocks" />
           </Field>
-          {isDb ? <>
+          {kind==="smtp" ? <>
+          <div className="grid grid-cols-[1fr_7rem] gap-3">
+            <Field>
+              <FieldLabel htmlFor="svc-smtp-host">Serveur d’envoi</FieldLabel>
+              <Input id="svc-smtp-host" value={mail.host} onChange={e=>setMail({...mail,host:e.target.value})} required placeholder="Ex. ssl0.ovh.net, smtp.gmail.com" />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="svc-smtp-port">Port</FieldLabel>
+              <Input id="svc-smtp-port" inputMode="numeric" value={mail.port} onChange={e=>setMail({...mail,port:e.target.value.replace(/\D/g,"")})} placeholder={mail.tls==="tls"?"465":"587"} />
+            </Field>
+          </div>
+          <Field>
+            <FieldLabel>Sécurité</FieldLabel>
+            <Select value={mail.tls} onValueChange={v=>setMail({...mail,tls:v})}>
+              <SelectTrigger className="w-full" aria-label="Sécurité"><SelectValue/></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="starttls">STARTTLS (port 587, le plus courant)</SelectItem>
+                <SelectItem value="tls">TLS direct (port 465)</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="svc-smtp-from">Expéditeur</FieldLabel>
+            <Input id="svc-smtp-from" value={mail.from} onChange={e=>setMail({...mail,from:e.target.value})} required placeholder="Ex. Boutique <ventes@exemple.fr>" />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="svc-smtp-user">Identifiant</FieldLabel>
+            <Input id="svc-smtp-user" autoComplete="off" value={mail.user} onChange={e=>setMail({...mail,user:e.target.value})} placeholder="Souvent l’adresse email elle-même" />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="svc-smtp-pass">Mot de passe</FieldLabel>
+            <Input id="svc-smtp-pass" type="password" autoComplete="new-password" value={token} onChange={e=>setToken(e.target.value)} />
+            <FieldDescription>Chiffré sur le serveur. Donne la carte « Envoyer un email », qui attend une validation avant chaque envoi.</FieldDescription>
+          </Field>
+          </> : kind==="s3" ? <>
+          <Field>
+            <FieldLabel htmlFor="svc-s3-endpoint">Adresse du stockage</FieldLabel>
+            <Input id="svc-s3-endpoint" type="url" value={store.endpoint} onChange={e=>setStore({...store,endpoint:e.target.value})} required placeholder="Ex. https://s3.gra.io.cloud.ovh.net" />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field>
+              <FieldLabel htmlFor="svc-s3-bucket">Compartiment</FieldLabel>
+              <Input id="svc-s3-bucket" value={store.bucket} onChange={e=>setStore({...store,bucket:e.target.value})} required placeholder="Ex. factures" />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="svc-s3-region">Région</FieldLabel>
+              <Input id="svc-s3-region" value={store.region} onChange={e=>setStore({...store,region:e.target.value})} placeholder="Ex. gra, fr-par" />
+            </Field>
+          </div>
+          <Field>
+            <FieldLabel htmlFor="svc-s3-key">Clé d’accès</FieldLabel>
+            <Input id="svc-s3-key" autoComplete="off" value={store.key} onChange={e=>setStore({...store,key:e.target.value})} required />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="svc-s3-secret">Clé secrète</FieldLabel>
+            <Input id="svc-s3-secret" type="password" autoComplete="new-password" value={token} onChange={e=>setToken(e.target.value)} required />
+            <FieldDescription>Chiffrée sur le serveur. Donne les cartes lister, lire, déposer et supprimer un fichier ; déposer et supprimer attendent une validation.</FieldDescription>
+          </Field>
+          </> : isDb ? <>
           <div className="grid grid-cols-[1fr_7rem] gap-3">
             <Field>
               <FieldLabel htmlFor="svc-host">Adresse du serveur</FieldLabel>
@@ -312,7 +380,7 @@ export function Services({user,projectId,onLogout}:{user:User;projectId?:string;
     {projectId && <Button variant="ghost" asChild><a href={"#/p/"+projectId}><ArrowLeftIcon/>{project?.name??"Retour au projet"}</a></Button>}
     {!!sources?.length && <Button onClick={openConnect}><PlusIcon/> Connecter un service</Button>}
   </>}>
-    <p className="max-w-2xl text-sm text-muted-foreground">Les services sont ce que vos projets utilisent : une base de données (PostgreSQL, MySQL, MariaDB), une application en ligne (boutique, CRM…) ou un serveur MCP. Ajoutez-en un, cochez les projets qui l’utilisent, puis glissez ses cartes dans le projet. Pour qu’un assistant (Claude, ChatGPT) pilote Plateau, voyez <a className="underline" href="#/connectors">Connecteurs</a>.</p>
+    <p className="max-w-2xl text-sm text-muted-foreground">Les services sont ce que vos projets utilisent : une base de données (PostgreSQL, MySQL, MariaDB), un envoi d’emails, un stockage de fichiers, une application en ligne (boutique, CRM…) ou un serveur MCP. Ajoutez-en un, cochez les projets qui l’utilisent, puis glissez ses cartes dans le projet. Pour qu’un assistant (Claude, ChatGPT) pilote Plateau, voyez <a className="underline" href="#/connectors">Connecteurs</a>.</p>
     {error && <Alert variant="destructive"><AlertDescription className="flex items-center gap-3">{error}<Button size="sm" variant="outline" onClick={reload}>Réessayer</Button></AlertDescription></Alert>}
     <div className={cn("grid items-start gap-6",!!sources?.length && "lg:grid-cols-[260px_minmax(0,1fr)]")}>
       {!!sources?.length && <Card className="gap-2 py-3">

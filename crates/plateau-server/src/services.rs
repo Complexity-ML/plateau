@@ -42,6 +42,18 @@ pub struct Connect {
     pub database: String,
     #[serde(default)]
     pub user: String,
+    /// Envoi d'emails : expéditeur et sécurité (« starttls » ou « tls »).
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub tls: String,
+    /// Stockage de fichiers : adresse du stockage, compartiment et région. La clé d'accès va dans user.
+    #[serde(default)]
+    pub endpoint: String,
+    #[serde(default)]
+    pub bucket: String,
+    #[serde(default)]
+    pub region: String,
     /// Applications en ligne et serveurs MCP : comment envoyer la clé.
     #[serde(default)]
     pub auth: discovery::Auth,
@@ -67,15 +79,19 @@ async fn connect(
     if name.is_empty() || name.len() > 120 {
         return Err(bad("Nom requis (120 caractères maximum)"));
     }
-    if !matches!(body.kind.as_str(), "openapi" | "mcp" | "postgres" | "mysql") {
+    if !matches!(body.kind.as_str(), "openapi" | "mcp" | "postgres" | "mysql" | "smtp" | "s3") {
         return Err(bad("Type de service inconnu"));
     }
-    let database = crate::environments::database::is_database(&body.kind);
-    let url = if database {
-        crate::environments::database::address(&body.kind, &body.host, body.port, &body.database, &body.user).map_err(bad)?
-    } else {
-        body.url.trim().to_string()
-    };
+    use crate::environments::{database, files, mail};
+    // Ces services ont leur propre identification : le mot de passe ou la clé secrète va dans token.
+    let database = database::is_database(&body.kind) || matches!(body.kind.as_str(), "smtp" | "s3");
+    let url = match body.kind.as_str() {
+        "smtp" => mail::address(&body.host, body.port, &body.user, &body.from, if body.tls.is_empty() { "starttls" } else { &body.tls }),
+        "s3" => files::address(&body.endpoint, &body.bucket, &body.region, &body.user),
+        _ if database => database::address(&body.kind, &body.host, body.port, &body.database, &body.user),
+        _ => Ok(body.url.trim().to_string()),
+    }
+    .map_err(bad)?;
     // Un mot de passe peut commencer ou finir par une espace : on le garde tel quel.
     let token = if database { body.token.clone() } else { body.token.trim().to_string() };
     let mut source = Source {

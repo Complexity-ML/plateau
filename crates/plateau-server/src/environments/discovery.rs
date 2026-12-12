@@ -388,6 +388,12 @@ pub async fn fetch_full(source: &Source) -> Result<(Value, String, Option<Auth>)
         let items = super::database::discover(&source.kind, &source.url, &source.token).await?;
         return Ok((checked(items)?, String::new(), None));
     }
+    if source.kind == "smtp" {
+        return Ok((checked(super::mail::discover(&source.url, &source.token).await?)?, String::new(), None));
+    }
+    if source.kind == "s3" {
+        return Ok((checked(super::files::discover(&source.url, &source.token).await?)?, String::new(), None));
+    }
     let url = check_url(&source.url)?;
     if source.kind == "mcp" {
         return Ok((mcp(source, client()?).await?, source.url.clone(), None));
@@ -421,6 +427,12 @@ impl Source {
     pub async fn call(&self, id: &str, args: serde_json::Map<String, Value>) -> Result<Value> {
         if super::database::is_database(&self.kind) {
             return super::database::call(&self.kind, &self.url, &self.token, id, args).await;
+        }
+        if self.kind == "smtp" {
+            return super::mail::call(&self.url, &self.token, id, args).await;
+        }
+        if self.kind == "s3" {
+            return super::files::call(&self.url, &self.token, id, args).await;
         }
         if self.kind == "mcp" {
             let name = id.strip_prefix("tool:").context("Outil MCP attendu")?;

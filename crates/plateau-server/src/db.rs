@@ -20,7 +20,8 @@ pub struct Project {
     pub beta_bounded: bool,
     /// Compte propriétaire (None : projet de démonstration d'avant les comptes).
     pub owner_id: Option<Uuid>,
-    /// « private » (propriétaire et admins) ou « demo » (tout compte connecté).
+    pub team_id: Option<Uuid>,
+    pub role: Option<String>,
     pub visibility: String,
 }
 
@@ -31,13 +32,10 @@ fn project_from_row(r: sqlx::postgres::PgRow) -> Result<Project, sqlx::Error> {
         created_at: r.try_get("created_at")?,
         beta_bounded: r.try_get("beta_bounded")?,
         owner_id: r.try_get("owner_id")?,
+        team_id: r.try_get("team_id")?,
+        role: r.try_get("role").ok(),
         visibility: r.try_get("visibility")?,
     })
-}
-
-pub async fn set_beta(db: &PgPool, id: Uuid, on: bool) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE projects SET beta_bounded = $2 WHERE id = $1").bind(id).bind(on).execute(db).await?;
-    Ok(())
 }
 
 pub async fn insert_run(db: &PgPool, id: Uuid, project: Uuid, workflow_id: &str, trigger: &str, zone: Option<&str>, zones: &[String]) -> Result<(), sqlx::Error> {
@@ -69,7 +67,7 @@ pub async fn run_workflow(db: &PgPool, project: Uuid, run: Uuid) -> Result<Optio
 }
 
 pub async fn get_project(db: &PgPool, id: Uuid) -> Result<Option<Project>, sqlx::Error> {
-    sqlx::query("SELECT id, name, created_at, beta_bounded, owner_id, visibility FROM projects WHERE id = $1")
+    sqlx::query("SELECT id, name, created_at, beta_bounded, owner_id, visibility, team_id FROM projects WHERE id = $1 AND archived_at IS NULL")
         .bind(id)
         .fetch_optional(db)
         .await?
@@ -77,50 +75,16 @@ pub async fn get_project(db: &PgPool, id: Uuid) -> Result<Option<Project>, sqlx:
         .transpose()
 }
 
-pub async fn create_project(db: &PgPool, name: &str, owner: Uuid) -> Result<Project, sqlx::Error> {
-    let r = sqlx::query(
-        "INSERT INTO projects (id, name, owner_id) VALUES ($1, $2, $3)
-         RETURNING id, name, created_at, beta_bounded, owner_id, visibility",
-    )
-    .bind(Uuid::new_v4())
-    .bind(name)
-    .bind(owner)
-    .fetch_one(db)
-    .await?;
-    project_from_row(r)
+pub async fn projects_for(db: &PgPool, user: Uuid, archived: bool) -> Result<Vec<Project>, sqlx::Error> {
+    sqlx::query("SELECT p.*,project_role(p,$1) AS role FROM projects p
+        WHERE (archived_at IS NOT NULL)=$2 AND project_role(p,$1) IS NOT NULL
+        AND (NOT $2 OR project_role(p,$1) IN ('admin','owner')) ORDER BY created_at")
+        .bind(user).bind(archived).fetch_all(db).await?.into_iter().map(project_from_row).collect()
 }
 
-/// Projets visibles par un compte : les siens et les démos ; tous pour un admin.
-pub async fn projects_for(db: &PgPool, user: Uuid, admin: bool) -> Result<Vec<Project>, sqlx::Error> {
-    sqlx::query(
-        "SELECT id, name, created_at, beta_bounded, owner_id, visibility FROM projects
-         WHERE $2 OR owner_id = $1 OR visibility = 'demo' ORDER BY created_at",
-    )
-    .bind(user)
-    .bind(admin)
-    .fetch_all(db)
-    .await?
-    .into_iter()
-    .map(project_from_row)
-    .collect()
-}
-
-/// Le compte peut-il ouvrir ce projet ? (propriétaire, démo, ou admin)
-pub async fn can_access(db: &PgPool, project: Uuid, user: Uuid, admin: bool) -> Result<bool, sqlx::Error> {
-    let hit: Option<i32> = sqlx::query_scalar(
-        "SELECT 1 FROM projects WHERE id = $1 AND ($3 OR owner_id = $2 OR visibility = 'demo')",
-    )
-    .bind(project)
-    .bind(user)
-    .bind(admin)
-    .fetch_optional(db)
-    .await?;
-    Ok(hit.is_some())
-}
-
-pub async fn set_visibility(db: &PgPool, id: Uuid, visibility: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE projects SET visibility = $2 WHERE id = $1").bind(id).bind(visibility).execute(db).await?;
-    Ok(())
+pub async fn role(db: &PgPool, project: Uuid, user: Uuid) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT project_role(p,$2) FROM projects p WHERE id=$1 AND archived_at IS NULL AND project_role(p,$2) IS NOT NULL")
+        .bind(project).bind(user).fetch_optional(db).await
 }
 
 pub async fn load_doc(db: &PgPool, project: Uuid) -> Result<Option<Vec<u8>>, sqlx::Error> {

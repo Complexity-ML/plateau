@@ -16,7 +16,7 @@ import {
 } from "@xyflow/react";
 import { api, euro, type Catalog, type Project } from "./api";
 import { CanvasDoc, newId, useConnected, usePeers, useYMap, useYRecord, type BoundsLive, type CardLive, type RunEntry, type WireLive } from "./collab";
-import { payloadOf, seedCleanup, seedDemo, seedOrders } from "./demo";
+import { payloadOf } from "./demo";
 import { TypedEdgeView, type TypedEdge } from "./edges";
 import { FAMILY_COLOR, Icon } from "./icons";
 import { CardInspector, ZoneInspector } from "./Inspector";
@@ -55,13 +55,6 @@ export function Editor({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     const doc = new CanvasDoc(projectId);
-    const demo = location.hash.match(/\?demo(?:=(\w+))?/);
-    if (demo) {
-      doc.provider.once("sync", (synced: boolean) => {
-        if (synced && doc.cards.size === 0) (demo[1] === "cleanup" ? seedCleanup : demo[1] === "orders" ? seedOrders : seedDemo)(doc);
-        history.replaceState(null, "", `#/p/${projectId}`);
-      });
-    }
     setCd(doc);
     return () => doc.destroy();
   }, [projectId]);
@@ -86,6 +79,7 @@ function Canvas({
   project: Project;
   setProject: (p: Project) => void;
 }) {
+  const readonly = project.role === "reader";
   const cards = useYMap(cd.cards);
   const wires = useYMap(cd.wires);
   const zones = useYMap(cd.zones);
@@ -213,7 +207,7 @@ function Canvas({
           summary: level === "zones",
           cost: cost?.perZone[z.id],
           activity: activity.get(z.id)!,
-          onStop: stop,
+          onStop: readonly ? undefined : stop,
           onResize: onZoneResize,
         },
       }));
@@ -233,14 +227,14 @@ function Canvas({
               portColor: catalog.portTypes,
               live: (live[`card:${c.id}`] ?? undefined) as CardLive | undefined,
               bounds: (live[`bounds:${c.id}`] ?? undefined) as BoundsLive | undefined,
-              onDecide: decide,
+              onDecide: readonly ? undefined : decide,
             },
           },
         ];
       });
       return [...zoneNodes, ...cardNodes].map(keep);
     });
-  }, [cards, zones, level, cost, activity, kindOf, catalog, onZoneResize, live, decide, stop]);
+  }, [cards, zones, level, cost, activity, kindOf, catalog, onZoneResize, live, decide, stop, readonly]);
 
   // ---- Fils : au niveau Zones, les fils entre zones se fondent en un faisceau.
   const [selectedEdges, setSelectedEdges] = useState<Set<string>>(new Set());
@@ -500,6 +494,7 @@ function Canvas({
           <span className="muted small">Coût estimé</span>
           <strong>≈ {cost ? euro(cost.totalMonthlyEur) : "…"}/mois</strong>
         </div>
+        {readonly ? <span className="demo-tag">Lecture seule</span> : <>
         <label className="beta-toggle" title="Cartes de commande, Bornes et Vérification : séquences validées par paliers">
           <input type="checkbox" checked={project.betaBounded} onChange={toggleBeta} />
           Automatisation bornée <span className="beta-tag">bêta</span>
@@ -527,10 +522,11 @@ function Canvas({
         <button className="primary" disabled title="Plan de déploiement OpenTofu : semaines 9 à 12">
           Déployer
         </button>
+        </>}
       </header>
 
       <div className="body">
-        <aside className="palette">
+        {!readonly && <aside className="palette">
           <a className="env-jump" href={"#/environments/"+project.id}>Environnements ↗</a>
           <button className="add-zone" onClick={addZone}>
             + Zone
@@ -564,7 +560,7 @@ function Canvas({
               </div>
             ))}
           </div>
-        </aside>
+        </aside>}
 
         <div className="flow" ref={wrapper} onPointerMove={onPointerMove} onPointerLeave={() => cd.setCursor(null)}>
           <ReactFlow<AnyNode, TypedEdge>
@@ -572,16 +568,19 @@ function Canvas({
             edges={edges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
+            nodesDraggable={!readonly}
+            nodesConnectable={!readonly}
+            elementsSelectable={!readonly}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onNodeDragStop={onNodeDragStop}
-            onConnect={onConnect}
+            onConnect={readonly ? undefined : onConnect}
             fitView
             // À l'ouverture on reste au niveau Cartes, même si tout ne tient pas à l'écran.
             fitViewOptions={{ padding: 0.08, minZoom: 0.45 }}
             minZoom={0.15}
             maxZoom={2}
-            deleteKeyCode={["Backspace", "Delete"]}
+            deleteKeyCode={readonly ? null : ["Backspace", "Delete"]}
             // Une zone sélectionnée ne doit pas passer au-dessus de ses cartes.
             elevateNodesOnSelect={false}
           >
@@ -604,7 +603,7 @@ function Canvas({
           {cards.length === 0 && zones.length === 0 && (
             <div className="empty">Ajoutez une zone ou une carte depuis la palette de gauche.</div>
           )}
-          {pending.length > 0 && (
+          {!readonly && pending.length > 0 && (
             <div className="proposals">
               {pending.map((p) => (
                 <div key={p.id} className="proposal">
@@ -638,7 +637,7 @@ function Canvas({
           )}
         </div>
 
-        {selectedCard && (
+        {!readonly && selectedCard && (
           <CardInspector
             cd={cd}
             card={selectedCard}
@@ -652,7 +651,7 @@ function Canvas({
             onError={fail}
           />
         )}
-        {selectedZone && (
+        {!readonly && selectedZone && (
           <ZoneInspector cd={cd} zone={selectedZone} cost={cost?.perZone[selectedZone.id]} activity={activity.get(selectedZone.id)!} catalog={catalog} onRun={run} onStop={stop} />
         )}
       </div>

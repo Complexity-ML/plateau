@@ -1,5 +1,7 @@
 //! Registre commun à l'instance. Aucune dépendance au canevas ou à Temporal.
 mod discovery;
+use crate::accounts::Account;
+use axum::Extension;
 use crate::{
     api::{ApiError, ApiResult},
     AppState,
@@ -34,32 +36,32 @@ pub fn router() -> Router<AppState> {
 fn missing() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Environnement introuvable".into())
 }
-pub async fn registry(db: &PgPool) -> Result<Value, sqlx::Error> {
-    let rows=sqlx::query("SELECT id,name,kind,source_key IS NOT NULL AS managed,revision,synced_at,error,jsonb_array_length(capabilities) AS total,
-    ARRAY(SELECT project_id FROM project_environments WHERE environment_id=e.id) AS projects FROM environments e ORDER BY name,id")
+pub async fn registry(db: &PgPool,user:Uuid) -> Result<Value, sqlx::Error> {
+    let rows=sqlx::query("SELECT id,name,kind,owns_environment(e,$1) AS owned,source_key IS NOT NULL AS managed,revision,synced_at,error,jsonb_array_length(capabilities) AS total,
+    ARRAY(SELECT project_id FROM project_environments JOIN projects p ON p.id=project_id WHERE environment_id=e.id AND p.archived_at IS NULL AND project_role(p,$1) IS NOT NULL) AS projects FROM environments e WHERE sees_environment(e,$1) ORDER BY name,id").bind(user)
         .fetch_all(db).await?;
     let data:Vec<_>=rows.iter().map(|r|json!({
         "id":r.get::<Uuid,_>("id"),"name":r.get::<String,_>("name"),"kind":r.get::<String,_>("kind"),
-        "managed":r.get::<bool,_>("managed"),"revision":r.get::<i64,_>("revision"),
+        "owned":r.get::<bool,_>("owned"),"managed":r.get::<bool,_>("managed"),"revision":r.get::<i64,_>("revision"),
         "syncedAt":r.get::<Option<chrono::DateTime<chrono::Utc>>,_>("synced_at"),
         "error":r.get::<Option<String>,_>("error"),"total":r.get::<i32,_>("total"),"projects":r.get::<Vec<Uuid>,_>("projects")
     })).collect();
     Ok(Value::Array(data))
 }
-async fn list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
-    Ok(Json(registry(&s.db).await?))
+async fn list(Extension(me):Extension<Account>,State(s): State<AppState>) -> ApiResult<Json<Value>> {
+    Ok(Json(registry(&s.db,me.id).await?))
 }
 
-pub async fn capabilities(db: &PgPool, id: Uuid) -> ApiResult<Value> {
+pub async fn capabilities(db: &PgPool,user:Uuid, id: Uuid) -> ApiResult<Value> {
     let value: Option<sqlx::types::Json<Value>> =
-        sqlx::query_scalar("SELECT capabilities FROM environments WHERE id=$1")
-            .bind(id)
+        sqlx::query_scalar("SELECT capabilities FROM environments e WHERE id=$1 AND sees_environment(e,$2)")
+            .bind(id).bind(user)
             .fetch_optional(db)
             .await?;
     Ok(value.ok_or_else(missing)?.0)
 }
-async fn detail(State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    Ok(Json(capabilities(&s.db, id).await?))
+async fn detail(Extension(me):Extension<Account>,State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    Ok(Json(capabilities(&s.db,me.id, id).await?))
 }
 
 #[derive(Deserialize)]
@@ -83,11 +85,11 @@ fn validate(body: &Import) -> ApiResult<(&str, Value)> {
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok((kind, data))
 }
-async fn import(State(s): State<AppState>, Json(body): Json<Import>) -> ApiResult<Json<Value>> {
+async fn import(Extension(me):Extension<Account>,State(s): State<AppState>, Json(body): Json<Import>) -> ApiResult<Json<Value>> {
     let (kind, data) = validate(&body)?;
     let id = Uuid::new_v4();
-    let result=sqlx::query("INSERT INTO environments(id,name,kind,capabilities,revision,synced_at) SELECT $1,$2,$3,$4,1,now() WHERE (SELECT count(*) FROM environments WHERE source_key IS NULL)<100")
-        .bind(id).bind(body.name.trim()).bind(kind).bind(sqlx::types::Json(data)).execute(&s.db).await?;
+    let result=sqlx::query("INSERT INTO environments(id,name,kind,capabilities,revision,synced_at,owner_id) SELECT $1,$2,$3,$4,1,now(),$5 WHERE (SELECT count(*) FROM environments WHERE owner_id=$5)<100")
+        .bind(id).bind(body.name.trim()).bind(kind).bind(sqlx::types::Json(data)).bind(me.id).execute(&s.db).await?;
     if result.rows_affected() == 0 {
         return Err(ApiError(
             StatusCode::CONFLICT,
@@ -97,23 +99,22 @@ async fn import(State(s): State<AppState>, Json(body): Json<Import>) -> ApiResul
     Ok(Json(json!({"id":id})))
 }
 
-async fn replace(
+async fn replace(Extension(me):Extension<Account>,
     State(s): State<AppState>,
     Path(id): Path<Uuid>,
     Json(body): Json<Import>,
 ) -> ApiResult<StatusCode> {
     let (kind, data) = validate(&body)?;
-    let result=sqlx::query("UPDATE environments SET name=$2,kind=$3,capabilities=$4,revision=revision+1,synced_at=now() WHERE id=$1 AND source_key IS NULL")
-        .bind(id).bind(body.name.trim()).bind(kind).bind(sqlx::types::Json(data)).execute(&s.db).await?;
+    let result=sqlx::query("UPDATE environments SET name=$2,kind=$3,capabilities=$4,revision=revision+1,synced_at=now() WHERE id=$1 AND source_key IS NULL AND owns_environment(environments,$5)")
+        .bind(id).bind(body.name.trim()).bind(kind).bind(sqlx::types::Json(data)).bind(me.id).execute(&s.db).await?;
     if result.rows_affected() == 0 {
         return Err(missing());
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn remove(State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    let result = sqlx::query("DELETE FROM environments WHERE id=$1 AND source_key IS NULL")
-        .bind(id)
+async fn remove(Extension(me):Extension<Account>,State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    let result = sqlx::query("DELETE FROM environments WHERE id=$1 AND source_key IS NULL AND owns_environment(environments,$2)").bind(id).bind(me.id)
         .execute(&s.db)
         .await?;
     if result.rows_affected() == 0 {
@@ -121,16 +122,16 @@ async fn remove(State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<St
     }
     Ok(StatusCode::NO_CONTENT)
 }
-async fn link(
+async fn link(Extension(me):Extension<Account>,
     State(s): State<AppState>,
     Path((project, id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<StatusCode> {
     if crate::db::get_project(&s.db, project).await?.is_none() {
         return Err(ApiError(StatusCode::NOT_FOUND, "Projet introuvable".into()));
     }
-    let result=sqlx::query("INSERT INTO project_environments(project_id,environment_id) SELECT $1,id FROM environments WHERE id=$2 ON CONFLICT DO NOTHING").bind(project).bind(id).execute(&s.db).await?;
+    let result=sqlx::query("INSERT INTO project_environments(project_id,environment_id) SELECT $1,id FROM environments WHERE id=$2 AND owns_environment(environments,$3) ON CONFLICT DO NOTHING").bind(project).bind(id).bind(me.id).execute(&s.db).await?;
     if result.rows_affected() == 0 {
-        capabilities(&s.db, id).await?;
+        return Err(missing());
     }
     Ok(StatusCode::NO_CONTENT)
 }

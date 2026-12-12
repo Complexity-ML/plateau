@@ -1,7 +1,7 @@
 //! Comptes de l'interface web : connexion obligatoire (email + mot de passe, Google, GitHub),
 //! sessions par cookie, administrateur par défaut et accès aux projets.
 //!
-//! - Un projet est « private » (son propriétaire et les admins) ou « demo » (tout compte connecté).
+//! - Les droits des projets sont calculés par project_role.
 //! - L'administrateur est créé au démarrage à partir de `PLATEAU_ADMIN_EMAIL`, avec un mot de passe
 //!   aléatoire affiché une seule fois dans les journaux (à changer depuis l'interface).
 //! - Google et GitHub s'activent quand leurs identifiants OAuth sont fournis.
@@ -147,11 +147,19 @@ pub async fn guard(State(s): State<AppState>, mut req: Request, next: Next) -> R
     if path.starts_with("/api/admin/") && !account.is_admin {
         return ApiError(StatusCode::FORBIDDEN, "réservé aux administrateurs".into()).into_response();
     }
-    if let Some(project) = project_in_path(&path) {
-        match db::can_access(&s.db, project, account.id, account.is_admin).await {
-            Ok(true) => {}
+    if path.starts_with("/api/projects/") || path.starts_with("/ws/") {
+        let Some(project) = project_in_path(&path) else {
+            return ApiError(StatusCode::NOT_FOUND, "projet introuvable".into()).into_response();
+        };
+        match db::role(&s.db, project, account.id).await {
+            Ok(Some(role)) => {
+                if role == "reader" && req.method() != "GET" && path != format!("/api/projects/{project}/copy") {
+                    return ApiError(StatusCode::FORBIDDEN, "Lecture seule".into()).into_response();
+                }
+                req.extensions_mut().insert(role);
+            }
             // Même réponse qu'un projet inexistant : on ne révèle pas les projets des autres.
-            Ok(false) => return ApiError(StatusCode::NOT_FOUND, "projet introuvable".into()).into_response(),
+            Ok(None) => return ApiError(StatusCode::NOT_FOUND, "projet introuvable".into()).into_response(),
             Err(e) => return ApiError::from(e).into_response(),
         }
     }
@@ -327,10 +335,13 @@ async fn admin_patch_user(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Supprime un compte. Ses projets restent, sans propriétaire (visibles des admins seulement).
+/// Supprime un compte. Ses projets restent, sans propriétaire.
 async fn admin_delete_user(State(s): State<AppState>, Extension(me): Extension<Account>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     if id == me.id {
         return Err(bad("Vous ne pouvez pas supprimer votre propre compte ici."));
+    }
+    if sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM teams WHERE owner_id=$1)").bind(id).fetch_one(&s.db).await? {
+        return Err(bad("Ce compte possède une équipe."));
     }
     let r = sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&s.db).await?;
     if r.rows_affected() == 0 {

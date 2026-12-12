@@ -22,7 +22,7 @@ export type ZoneNodeData = {
   summary: boolean;
   cost?: number;
   activity: ZoneActivity;
-  onStop: (zoneId: string) => void;
+  onStop?: (zoneId: string) => void;
   onResize: (id: string, r: { x: number; y: number; width: number; height: number }) => void;
 };
 
@@ -158,7 +158,7 @@ export const ZoneNodeView = memo(({ id, data, selected }: NodeProps<ZoneNode>) =
         <span className="zone-label">{zone.label}</span>
         {!summary && <span className={`zone-state ${errors || over ? "alert" : waiting ? "waiting" : ""}`}>{over ? "Seuil atteint" : state}</span>}
         <span className="zone-right">
-          {running > 0 && (
+          {onStop && running > 0 && (
             <button className="stop nodrag" onClick={(e) => {
                 e.stopPropagation();
                 onStop(zone.id);

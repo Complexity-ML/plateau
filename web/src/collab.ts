@@ -70,7 +70,7 @@ export class CanvasDoc {
   user = localUser();
 
   constructor(projectId: string) {
-    this.provider = new WebsocketProvider(wsBase(), projectId, this.doc);
+    this.provider = new WebsocketProvider(wsBase(), projectId, this.doc, { disableBc: true });
     this.provider.awareness.setLocalStateField("user", this.user);
   }
 

@@ -8,6 +8,8 @@ import {seedOrders,payloadOf} from "../src/demo.ts";
 import * as Y from "yjs";
 import {WebsocketProvider} from "y-websocket";
 
+import {signup} from "./session.mjs";
+let session;
 const addr = "127.0.0.1:38081";
 const base = "http://" + addr + "/api";
 const token = crypto.randomUUID();
@@ -37,9 +39,10 @@ async function start(project=""){
     TEMPORAL_ADDRESS:"127.0.0.1:37233",DATABASE_URL:"postgres://plateau:plateau@127.0.0.1:35432/plateau",
     PLATEAU_INBOUND_TOKEN:token,PLATEAU_LLM_PROJECT:project,PLATEAU_LLM_MODEL:"fixture",
     PLATEAU_LLM_URL:"http://127.0.0.1:38082/chat",PLATEAU_LLM_KEY:""}});
-  await wait(()=>fetch(base+"/engine").then(r=>r.json()).then(v=>v.ready).catch(()=>false));
+  session ??= await signup(base);
+  await wait(()=>session.request(base+"/engine").then(r=>r.json()).then(v=>v.ready).catch(()=>false));
 }
-const post=(path,obj,auth=token)=>fetch(base+path,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+auth},body:JSON.stringify(obj)});
+const post=(path,obj,auth=token)=>session.request(base+path,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+auth},body:JSON.stringify(obj)});
 try{
   model.listen(38082,"127.0.0.1");
   await start();
@@ -49,7 +52,7 @@ try{
   await once(server,"exit");
   await start(id);
   const doc=new Y.Doc();
-  provider=new WebsocketProvider("ws://"+addr+"/ws",id,doc);
+  provider=new WebsocketProvider("ws://"+addr+"/ws",id,doc,session.options);
   await wait(()=>provider.synced);
   const cards=doc.getMap("cards"),wires=doc.getMap("wires"),live=doc.getMap("live"),runs=doc.getMap("runs");
   const add=(id,kind,config={})=>cards.set(id,{id,kind,label:id,x:0,y:0,config});
@@ -61,7 +64,7 @@ try{
     add("db","postgres");add("mail","inbound_email",{receive:true});add("ai","agent",{mode:"llm",lookup_card:"db"});
     link("f","map");link("map","branch");link("branch","h","yes");link("h","send","approved");link("f","db");link("mail","ai");
   });
-  await wait(async()=> (await (await fetch(base+"/projects/"+id+"/canvas")).json()).cards.length===8);
+  await wait(async()=> (await (await session.request(base+"/projects/"+id+"/canvas")).json()).cards.length===8);
   const path="/inbound/"+id+"/";
   assert.equal((await post(path+"f",{x:1},"bad")).status,401);
   const submitted=await post(path+"f",{cart:{qty:2},customer:{email:"test@example.org"},order:42,state:"ready"});
@@ -86,7 +89,7 @@ try{
   assert.equal(live.get("card:ai").sample.result,"ready");
   const zones=doc.getMap("zones");
   seedOrders({cards,wires,zones,transact:fn=>doc.transact(fn)});
-  await wait(async()=> (await (await fetch(base+"/projects/"+id+"/canvas")).json()).cards.length===13);
+  await wait(async()=> (await (await session.request(base+"/projects/"+id+"/canvas")).json()).cards.length===13);
   const payload=payloadOf(cards.get("order"));
   for (const total of [85,20]) {
     payload.panier.total=total;
@@ -102,7 +105,7 @@ try{
   const configure=async patch=>{
     zones.set("routing",{...zones.get("routing"),...patch});
     await wait(async()=>{
-      const snapshot=await (await fetch(base+"/projects/"+id+"/canvas")).json();
+      const snapshot=await (await session.request(base+"/projects/"+id+"/canvas")).json();
       const zone=snapshot.zones.find(z=>z.id==="routing");
       return zone && Object.keys(patch).every(k=>zone[k]===patch[k]);
     });

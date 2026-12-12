@@ -255,3 +255,13 @@ button.stop { background: #B4372E; color: #fff; border-color: #B4372E; }
 .demo-tag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; background: #E8F0FB; color: #2F5DA8; border-radius: 6px; padding: 1px 5px; margin-left: 6px; vertical-align: middle; }
 .user-list li { align-items: center; gap: 8px; }
 .user-list .actions { display: flex; gap: 6px; }
+
+.spaces { padding: 0; border: 0; margin: 0; min-width: 0; }
+.spaces .actions, .spaces li, .spaces form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.spaces nav { justify-content: space-between; margin-bottom: 16px; }
+.spaces select { max-width: 100%; padding: 7px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); }
+.spaces nav select { flex: 1; font-weight: 600; }
+.spaces summary { font-weight: 600; cursor: pointer; }
+.spaces details[open] summary { margin-bottom: 12px; }
+.spaces .danger { color: var(--err); }
+.spaces .actions a { flex: 1; color: var(--ink); }

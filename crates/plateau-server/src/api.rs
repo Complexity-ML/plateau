@@ -14,14 +14,15 @@ use crate::{db, engine, snapshot, AppState};
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(crate::teams::router())
         .route("/api/inbound/{id}/{card}", axum::routing::post(crate::inbound::receive)
             .layer(axum::extract::DefaultBodyLimit::max(64 * 1024)))
         .route("/api/health", get(health))
         .route("/api/catalog", get(catalog))
         .route("/api/wires/check", get(check_wire))
-        .route("/api/projects", get(list_projects).post(create_project))
+        .route("/api/projects", get(list_projects).post(crate::teams::create_project))
         .route("/api/engine", get(engine_status))
-        .route("/api/projects/{id}", get(get_project).patch(patch_project))
+        .route("/api/projects/{id}", get(get_project).patch(crate::teams::patch_project).delete(crate::teams::delete_project))
         .route("/api/projects/{id}/runs", axum::routing::post(start_run))
         .route("/api/projects/{id}/runs/{run}/decision", axum::routing::post(decide))
         .route("/api/projects/{id}/stop", axum::routing::post(stop_runs))
@@ -80,32 +81,17 @@ async fn check_wire(Query(q): Query<WireQuery>) -> Json<WireCheck> {
 }
 
 async fn list_projects(State(s): State<AppState>, Extension(me): Extension<Account>) -> ApiResult<Json<Vec<db::Project>>> {
-    Ok(Json(db::projects_for(&s.db, me.id, me.is_admin).await?))
-}
-
-#[derive(Deserialize)]
-struct NewProject {
-    name: String,
-}
-
-async fn create_project(
-    State(s): State<AppState>,
-    Extension(me): Extension<Account>,
-    Json(body): Json<NewProject>,
-) -> ApiResult<(StatusCode, Json<db::Project>)> {
-    let name = body.name.trim();
-    if name.is_empty() || name.len() > 120 {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "nom de projet invalide".into()));
-    }
-    Ok((StatusCode::CREATED, Json(db::create_project(&s.db, name, me.id).await?)))
+    Ok(Json(db::projects_for(&s.db, me.id, false).await?))
 }
 
 async fn require_project(s: &AppState, id: Uuid) -> ApiResult<db::Project> {
     db::get_project(&s.db, id).await?.ok_or(ApiError(StatusCode::NOT_FOUND, "projet introuvable".into()))
 }
 
-async fn get_project(State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<db::Project>> {
-    Ok(Json(require_project(&s, id).await?))
+async fn get_project(Extension(role): Extension<String>, State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<db::Project>> {
+    let mut p = require_project(&s, id).await?;
+    p.role = Some(role);
+    Ok(Json(p))
 }
 
 async fn canvas(State(s): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<plateau_core::Canvas>> {
@@ -126,47 +112,17 @@ async fn cost(State(s): State<AppState>, Path(id): Path<Uuid>, Query(q): Query<C
     Ok(Json(plateau_core::estimate(&canvas, q.runs.unwrap_or(10_000.0))))
 }
 
-async fn ws(State(s): State<AppState>, Path(id): Path<Uuid>, upgrade: WebSocketUpgrade) -> ApiResult<Response> {
+async fn ws(headers: axum::http::HeaderMap, State(s): State<AppState>, Path(id): Path<Uuid>, upgrade: WebSocketUpgrade) -> ApiResult<Response> {
     require_project(&s, id).await?;
     let room = s.rooms.get(id).await?;
     let rooms = s.rooms.clone();
-    Ok(upgrade.on_upgrade(move |socket| async move { rooms.serve(room, socket).await }))
+    Ok(upgrade.on_upgrade(move |socket| async move { rooms.serve(room, socket, headers).await }))
 }
 
 // ---------------------------------------------------------------- exécution
 
 async fn engine_status(State(s): State<AppState>) -> Json<serde_json::Value> {
     Json(json!({ "ready": s.engine.ready().await }))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PatchProject {
-    beta_bounded: Option<bool>,
-    /// « private » ou « demo » : réservé au propriétaire et aux admins.
-    visibility: Option<String>,
-}
-
-async fn patch_project(
-    State(s): State<AppState>,
-    Extension(me): Extension<Account>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<PatchProject>,
-) -> ApiResult<Json<db::Project>> {
-    let project = require_project(&s, id).await?;
-    if let Some(v) = body.visibility.as_deref() {
-        if !(me.is_admin || project.owner_id == Some(me.id)) {
-            return Err(ApiError(StatusCode::FORBIDDEN, "Seul le propriétaire du projet peut changer sa visibilité.".into()));
-        }
-        if !matches!(v, "private" | "demo") {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "visibilité inconnue".into()));
-        }
-        db::set_visibility(&s.db, id, v).await?;
-    }
-    if let Some(on) = body.beta_bounded {
-        db::set_beta(&s.db, id, on).await?;
-    }
-    Ok(Json(require_project(&s, id).await?))
 }
 
 #[derive(Deserialize)]

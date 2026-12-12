@@ -10,6 +10,7 @@ mod environments;
 mod mcp;
 mod rooms;
 mod snapshot;
+mod teams;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

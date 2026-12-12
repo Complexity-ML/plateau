@@ -87,7 +87,7 @@ impl Rooms {
     }
 
     /// Fait vivre une connexion WebSocket dans la salle du projet.
-    pub async fn serve(&self, room: Arc<Room>, socket: WebSocket) {
+    pub async fn serve(&self, room: Arc<Room>, socket: WebSocket, headers: axum::http::HeaderMap) {
         let conn = self.next_conn.fetch_add(1, Ordering::Relaxed);
         let (mut sink, mut stream) = socket.split();
         let mut rx = room.tx.subscribe();
@@ -133,13 +133,21 @@ impl Rooms {
         // Clients Yjs vus sur cette connexion, pour effacer leur curseur à la déconnexion.
         let mut clients: HashSet<ClientID> = HashSet::new();
 
-        while let Some(Ok(msg)) = stream.next().await {
+        loop {
+            let msg = tokio::time::timeout(Duration::from_secs(2),stream.next()).await;
+            let Some(user) = crate::accounts::session_account(&self.db,&headers).await else { break };
+            let Ok(Some(role)) = crate::db::role(&self.db, room.project,user.id).await else { break };
+            let msg = match msg {
+                Err(_) => continue,
+                Ok(Some(Ok(msg))) => msg,
+                _ => break,
+            };
             let data = match msg {
                 WsMessage::Binary(b) => b.to_vec(),
                 WsMessage::Close(_) => break,
                 _ => continue,
             };
-            let replies = match handle(&room, conn, &data, &mut clients) {
+            let replies = match handle(&room, conn, &data, &mut clients, role == "reader") {
                 Ok(r) => r,
                 Err(e) => {
                     tracing::warn!(?e, "message y-sync invalide");
@@ -171,13 +179,16 @@ impl Rooms {
 }
 
 /// Traite un paquet y-sync reçu d'un client. Renvoie les réponses à lui envoyer.
-fn handle(room: &Room, conn: u64, data: &[u8], clients: &mut HashSet<ClientID>) -> anyhow::Result<Vec<Vec<u8>>> {
+fn handle(room: &Room, conn: u64, data: &[u8], clients: &mut HashSet<ClientID>, readonly: bool) -> anyhow::Result<Vec<Vec<u8>>> {
     use yrs::updates::decoder::DecoderV1;
     let mut decoder = DecoderV1::from(data);
     let reader = yrs::sync::MessageReader::new(&mut decoder);
     let mut replies = Vec::new();
     for msg in reader {
         let msg = msg?;
+        if readonly && !matches!(&msg, Message::Sync(SyncMessage::SyncStep1(_)) | Message::Awareness(_) | Message::AwarenessQuery) {
+            continue;
+        }
         // L'awareness (curseurs, sélection) est relayée telle quelle aux autres.
         if let Message::Awareness(update) = &msg {
             clients.extend(update.clients.keys().copied());

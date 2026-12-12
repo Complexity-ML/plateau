@@ -5,6 +5,8 @@ import {createServer} from "node:http";
 import assert from "node:assert/strict";
 import {setTimeout as sleep} from "node:timers/promises";
 
+import {signup} from "./session.mjs";
+let session;
 const address="127.0.0.1:38083";
 const api="http://"+address+"/api";
 const env=api+"/environments";
@@ -38,8 +40,8 @@ const mock=createServer(async(req,res)=>{
   reply({jsonrpc:"2.0",id,result:results[method]});
 });
 const sources=["openapi","manifest","mcp"].map(kind=>({id:unique+kind,name:unique+kind,kind,url:origin+"/"+kind,token}));
-const read=async url=>{const r=await fetch(url);assert.ok(r.ok,String(r.status));return r.json()};
-const write=(url,body,method="POST")=>fetch(url,{method,headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+const read=async url=>{const r=await session.request(url);assert.ok(r.ok,String(r.status));return r.json()};
+const write=(url,body,method="POST")=>session.request(url,{method,headers:{"content-type":"application/json"},body:JSON.stringify(body)});
 sources.push({id:"local",kind:"push",name:"Connecteur local",token});
 async function stop(){
   if(!child || child.exitCode!==null || child.signalCode)return;
@@ -50,6 +52,11 @@ async function start(){
   const options={...process.env,PLATEAU_ADDR:address,DATABASE_URL:"postgres://plateau:plateau@127.0.0.1:35432/plateau",PLATEAU_SOURCES_JSON:JSON.stringify(sources)};
   delete options.TEMPORAL_ADDRESS;
   child=spawn("target/debug/plateau-server",[],{stdio:"inherit",env:options});
+  if(!session){
+    session=await signup(api);
+    process.env.PLATEAU_ADMIN_EMAIL=session.email;
+    return start();
+  }
   let rows=[];
   for(let i=0;i<100;i++){
     await sleep(100);

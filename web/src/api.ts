@@ -9,13 +9,16 @@ export type Catalog = {
   families: { id: CardFamily; label: string }[];
 };
 
+export type Role = "owner" | "admin" | "editor" | "reader";
+export type Team = {id:string; name:string; role:Role; members:{email:string; role:Role}[]};
 export type Project = {
   id: string;
   name: string;
   createdAt: string;
   betaBounded: boolean;
   ownerId: string | null;
-  /** « private » : propriétaire et admins ; « demo » : tout compte connecté. */
+  teamId: string | null;
+  role: Role;
   visibility: "private" | "demo";
 };
 
@@ -63,13 +66,16 @@ export const api = {
   catalog: () => fetch("/api/catalog").then((r) => json<Catalog>(r)),
   projects: () => fetch("/api/projects").then((r) => json<Project[]>(r)),
   project: (id: string) => fetch(`/api/projects/${id}`).then((r) => json<Project>(r)),
-  createProject: (name: string) =>
-    fetch("/api/projects", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name }),
-    }).then((r) => json<Project>(r)),
-  patchProject: (id: string, patch: { betaBounded?: boolean; visibility?: Project["visibility"] }) => send<Project>(`/api/projects/${id}`, "PATCH", patch),
+  teams: () => send<Team[]>("/api/teams","GET"),
+  createTeam: (name:string) => send<{id:string}>("/api/teams","POST",{name}),
+  member: (team:string,email:string,role:Role|null) => send<void>(`/api/teams/${team}/members`,"PUT",{email,role}),
+  createProject: (name:string,teamId?:string) => send<Project>("/api/projects","POST",{name,teamId}),
+  copy: (id:string) => send<Project>(`/api/projects/${id}/copy`,"POST"),
+  remove: (id:string) => send<void>(`/api/projects/${id}`,"DELETE"),
+  archive: (id:string) => send<unknown>(`/api/projects/${id}`,"PATCH",{archive:true}),
+  archived: () => send<Project[]>("/api/archive","GET"),
+  restore: (id:string) => send<void>(`/api/archive/${id}`,"POST"),
+  patchProject: (id: string, patch: { betaBounded?: boolean; name?:string; destination?:string }) => send<Project>(`/api/projects/${id}`, "PATCH", patch),
   engine: () => fetch("/api/engine").then((r) => json<{ ready: boolean }>(r)),
   startRun: (id: string, trigger: string, payload: unknown) =>
     send<{ runId: string; workflowId: string }>(`/api/projects/${id}/runs`, "POST", { trigger, payload }),

@@ -3,7 +3,7 @@ import { api, type Project } from "./api";
 import "./environments.css";
 
 type Source = {
-  id:string; name:string; kind:string; managed:boolean; total:number;
+  id:string; name:string; kind:string; owned:boolean; managed:boolean; total:number;
   syncedAt:string|null; revision:number; error:string|null; projects:string[];
 };
 type Item = { id:string; name:string; kind:string; description?:string; state?:string; fields?:string[]; related?:string[] };
@@ -128,7 +128,7 @@ export function Environments({projectId}:{projectId?:string}) {
           {current.error && <p className="banner warn">{current.error} Les données affichées peuvent être anciennes.</p>}
           <details className="env-links" open={!!projectId}><summary>Projets associés · {current.projects.length}</summary>
             {!projects.length && <p>Vous pourrez associer cet environnement après la création d’un projet.</p>}
-            {projects.map(p=><label key={p.id}><input type="checkbox" checked={current.projects.includes(p.id)} onChange={e=>toggle(p.id,e.target.checked)}/>{p.name}</label>)}
+            {projects.map(p=><label key={p.id}><input type="checkbox" disabled={p.role==="reader" || (!current.owned && !current.projects.includes(p.id))} checked={current.projects.includes(p.id)} onChange={e=>toggle(p.id,e.target.checked)}/>{p.name}</label>)}
           </details>
           <div className="env-search">
             <input type="search" value={query} aria-label="Rechercher une capacité" placeholder="Rechercher une capacité ou un champ" onChange={e=>setQuery(e.target.value)}/>
@@ -146,7 +146,7 @@ export function Environments({projectId}:{projectId?:string}) {
             {!!i.related?.length && <p>Relations · {i.related.map(id=>byId.get(id)?.name??id).join(", ")}</p>}
           </details>)}
           {visible.length>limit && <button onClick={()=>setLimit(n=>n+50)}>Afficher la suite</button>}
-          {!current.managed && <div className="env-actions"><button onClick={()=>setEdit(current)}>Mettre à jour</button><button className="ghost" onClick={remove}>Retirer du registre</button></div>}
+          {current.owned && !current.managed && <div className="env-actions"><button onClick={()=>setEdit(current)}>Mettre à jour</button><button className="ghost" onClick={remove}>Retirer du registre</button></div>}
         </>}
       </section>
     </div>

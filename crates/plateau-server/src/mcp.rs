@@ -110,36 +110,25 @@ impl PlateauMcp {
         Self { state, tool_router: Self::tool_router() }
     }
 
-    /// Projet visible par l'utilisateur du jeton (le sien, une démo, ou tout projet pour un admin).
     async fn project(&self, parts: &Parts, id: &str) -> Result<db::Project, String> {
         let u = user(parts)?;
         let id = uuid(id, "project_id")?;
-        let admin = self.is_admin(u.id).await?;
-        if !db::can_access(&self.state.db, id, u.id, admin).await.map_err(|e| e.to_string())? {
-            return Err("projet introuvable".into());
-        }
-        db::get_project(&self.state.db, id).await.map_err(|e| e.to_string())?.ok_or_else(|| "projet introuvable".into())
-    }
-
-    async fn is_admin(&self, user: Uuid) -> Result<bool, String> {
-        sqlx::query_scalar("SELECT is_admin FROM users WHERE id = $1")
-            .bind(user)
-            .fetch_optional(&self.state.db)
-            .await
-            .map(|v| v.unwrap_or(false))
-            .map_err(|e| e.to_string())
+        let role = db::role(&self.state.db,id,u.id).await.map_err(|e|e.to_string())?.ok_or("projet introuvable")?;
+        let mut p = db::get_project(&self.state.db,id).await.map_err(|e|e.to_string())?.ok_or("projet introuvable")?;
+        p.role=Some(role);
+        Ok(p)
     }
 
     #[tool(description = "Liste les environnements de l’instance, même sans projet. Métadonnées uniquement.", annotations(read_only_hint = true, open_world_hint = false))]
     async fn list_environments(&self, Extension(parts): Extension<Parts>)->ToolResult{
-        user(&parts)?;
-        out(crate::environments::registry(&self.state.db).await.map_err(|e|e.to_string())?)
+        let u=user(&parts)?;
+        out(crate::environments::registry(&self.state.db,u.id).await.map_err(|e|e.to_string())?)
     }
 
     #[tool(description = "Consulte les capacités découvertes par nom ou type, par pages de 50. Ne lance aucune opération distante.", annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_environment(&self, Extension(parts): Extension<Parts>, Parameters(a):Parameters<EnvironmentArg>)->ToolResult{
-        user(&parts)?;
-        let items=crate::environments::capabilities(&self.state.db,uuid(&a.environment_id,"environment_id")?).await.map_err(api_err)?;
+        let u=user(&parts)?;
+        let items=crate::environments::capabilities(&self.state.db,u.id,uuid(&a.environment_id,"environment_id")?).await.map_err(api_err)?;
         let query=a.search.unwrap_or_default().to_lowercase();
         let hits:Vec<_>=items.as_array().into_iter().flatten().filter(|v|v.to_string().to_lowercase().contains(&query)).collect();
         let page:Vec<_>=hits.iter().skip(a.offset.unwrap_or_default()).take(50).collect();
@@ -149,8 +138,7 @@ impl PlateauMcp {
     #[tool(description = "Liste les projets Plateau : identifiant, nom, date, bêta automatisation bornée activée ou non.", annotations(read_only_hint = true, open_world_hint = false))]
     async fn list_projects(&self, Extension(parts): Extension<Parts>) -> ToolResult {
         let u = user(&parts)?;
-        let admin = self.is_admin(u.id).await?;
-        let projects = db::projects_for(&self.state.db, u.id, admin).await.map_err(|e| e.to_string())?;
+        let projects = db::projects_for(&self.state.db, u.id, false).await.map_err(|e| e.to_string())?;
         out(json!(projects
             .iter()
             .map(|p| json!({ "id": p.id, "name": p.name, "createdAt": p.created_at, "betaBounded": p.beta_bounded }))
@@ -269,6 +257,7 @@ impl PlateauMcp {
     async fn propose_run(&self, Extension(parts): Extension<Parts>, Parameters(a): Parameters<ProposeArgs>) -> ToolResult {
         let u = user(&parts)?;
         let p = self.project(&parts, &a.project_id).await?;
+        if p.role.as_deref()==Some("reader") {return Err("Lecture seule".into());}
         let reason = a.reason.trim();
         if reason.is_empty() {
             return Err("reason est obligatoire : expliquez à l'humain pourquoi lancer ce flux".into());
@@ -333,6 +322,7 @@ impl PlateauMcp {
     async fn stop_runs(&self, Extension(parts): Extension<Parts>, Parameters(a): Parameters<StopArgs>) -> ToolResult {
         let u = user(&parts)?;
         let p = self.project(&parts, &a.project_id).await?;
+        if p.role.as_deref()==Some("reader") {return Err("Lecture seule".into());}
         let runs = db::running_runs(&self.state.db, p.id, a.zone_id.as_deref()).await.map_err(|e| e.to_string())?;
         let reason = format!("à la demande de {}", u.client);
         let mut stopped = 0;

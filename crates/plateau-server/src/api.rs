@@ -13,6 +13,8 @@ use crate::{db, engine, snapshot, AppState};
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/api/inbound/{id}/{card}", axum::routing::post(crate::inbound::receive)
+            .layer(axum::extract::DefaultBodyLimit::max(64 * 1024)))
         .route("/api/health", get(health))
         .route("/api/catalog", get(catalog))
         .route("/api/wires/check", get(check_wire))
@@ -164,6 +166,13 @@ pub async fn check_run(s: &AppState, id: Uuid, trigger: &str) -> ApiResult<(db::
     let room = s.rooms.get(id).await?;
     let canvas = room.with_doc(snapshot::canvas);
     let plan = engine::build(&canvas, trigger).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    for agent in plan.steps.iter().filter(|c| c.kind == "agent") {
+        if let Some(table) = agent.config.get("lookup_card").and_then(|v|v.as_str()).filter(|v| !v.is_empty()) {
+            if !canvas.cards.iter().any(|c| c.id == table && c.kind == "postgres") {
+                return Err(ApiError(StatusCode::BAD_REQUEST,"Table de consultation absente du projet".into()));
+            }
+        }
+    }
     if engine::uses_beta(&plan) && !project.beta_bounded {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
@@ -175,10 +184,19 @@ pub async fn check_run(s: &AppState, id: Uuid, trigger: &str) -> ApiResult<(db::
 
 /// Démarre une exécution réelle (workflow Temporal). Renvoie (run_id, workflow_id).
 pub async fn launch_run(s: &AppState, id: Uuid, trigger: &str, payload: serde_json::Value) -> ApiResult<(String, String)> {
+    launch(s,id,trigger,payload,false).await
+}
+
+pub(crate) async fn launch(s: &AppState, id: Uuid, trigger: &str, payload: serde_json::Value, external: bool) -> ApiResult<(String,String)> {
     if !s.engine.ready().await {
         return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "Le moteur d'exécution (Temporal) n'est pas connecté.".into()));
     }
     let (_, canvas, plan) = check_run(s, id, trigger).await?;
+    if external && !plan.card(trigger).is_some_and(|c| {
+        matches!(c.kind.as_str(), "form" | "webhook" | "inbound_email") && c.config.get("receive").and_then(|v| v.as_bool()) == Some(true)
+    }) {
+        return Err(ApiError(StatusCode::FORBIDDEN, "Réception inactive pour cette carte".into()));
+    }
     let zone = canvas.cards.iter().find(|c| c.id == trigger).and_then(|c| c.zone_id.clone());
     let run_id = engine::new_run_id();
     let run_uuid: Uuid = run_id.parse()?;

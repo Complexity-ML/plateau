@@ -6,8 +6,9 @@ import type { Zone } from "./types/generated/Zone";
 
 /** Données d'exemple envoyées par un déclencheur quand on clique sur « Exécuter ». */
 export const DEFAULT_PAYLOAD: Record<string, unknown> = {
-  form: { email: "client@exemple.fr", message: "Bonjour, je souhaite un remboursement pour la commande 1234." },
-  webhook: { event: "commande.créée", id: 1234 },
+  form: {},
+  inbound_email: {},
+  webhook: {},
   schedule: {},
 };
 
@@ -33,13 +34,13 @@ export function seedDemo(cd: CanvasDoc) {
     config,
   });
   const cards: CardInstance[] = [
-    card("c_form", "form", "Formulaire support", 30, 60, "z_ingestion", { title: "Contacter le support" }),
+    card("c_form", "form", "Formulaire support", 30, 60, "z_ingestion", { payload: JSON.stringify({ email: "client@exemple.fr", message: "Bonjour, je souhaite un remboursement pour la commande 1234." }, null, 2) }),
     card("c_db", "postgres", "Tickets", 310, 200, "z_ingestion", { size: "s" }),
-    card("c_agent", "agent", "Agent de tri", 680, 60, "z_agents", { model: "medium", budget_eur_day: 20 }),
+    card("c_agent", "agent", "Agent de tri", 680, 60, "z_agents", { mode: "demo" }),
     card("c_cond", "condition", "Remboursement ?", 950, 60, "z_agents", { rule: 'input.intent == "remboursement"' }),
     card("c_slack", "slack", "Canal #support", 1220, 20, "z_agents"),
     card("c_human", "human_approval", "Validation remboursement", 1220, 200, "z_agents"),
-    card("c_email", "email", "Réponse au client", 1500, 200, "z_agents"),
+    card("c_email", "email", "Réponse au client", 1500, 200, "z_agents", {to:"{{event.email}}"}),
     card("c_api", "http_api", "GET /v1/tickets", 580, 470, "z_api"),
   ];
   const wire = (source: string, sourcePort: string, target: string, targetPort: string): Wire => ({
@@ -98,6 +99,27 @@ export function seedCleanup(cd: CanvasDoc) {
     for (const [source, sourcePort, target, targetPort] of pairs) {
       const id = `w_${source}_${sourcePort}_${target}`;
       cd.wires.set(id, { id, source, sourcePort, target, targetPort });
+    }
+  });
+}
+
+/** Le seuil, les chemins et les messages sont modifiables depuis l’inspecteur. */
+export function seedOrders(cd: CanvasDoc) {
+  const example = { commande: "A-42", client: { nom: "Camille", email: "camille@example.org" }, panier: { total: 85 } };
+  const cards: CardInstance[] = [
+    {id:"order",kind:"form",label:"Commande reçue",x:0,y:140,config:{payload:JSON.stringify(example,null,2)}},
+    {id:"fields",kind:"map_fields",label:"Client et montant",x:300,y:140,config:{mapping:"nom = client.nom\ntotal = panier.total"}},
+    {id:"limit",kind:"condition",label:"Au moins 50 € ?",x:600,y:140,config:{rule:"input.total >= 50"}},
+    {id:"review",kind:"human_approval",label:"Vérifier la commande",x:900,y:10,config:{notice:"{{event.commande}} · {{input.nom}} · {{input.total}} €"}},
+    {id:"confirm",kind:"email",label:"Préparer la confirmation",x:1210,y:140,config:{
+      to:"{{event.client.email}}", subject:"Commande {{event.commande}}", body:"Bonjour {{input.nom}}, nous avons reçu votre commande de {{input.total}} €."
+    }},
+  ];
+  cd.transact(()=>{
+    for(const c of cards) cd.cards.set(c.id,c);
+    for(const [source,sourcePort,target] of [["order","out","fields"],["fields","out","limit"],["limit","yes","review"],["limit","no","confirm"],["review","approved","confirm"]]){
+      const id = source+"_"+target;
+      cd.wires.set(id,{id,source,sourcePort,target,targetPort:"in"});
     }
   });
 }

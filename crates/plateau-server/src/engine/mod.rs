@@ -1,6 +1,8 @@
 //! Moteur d'exécution : Temporal (SDK Rust). Le worker tourne dans le même processus que
 //! l'API, ce qui permet aux activités d'écrire les traces directement dans le canevas.
 
+mod dynamic;
+mod agent;
 pub mod activities;
 pub mod cards;
 pub mod live;
@@ -136,8 +138,8 @@ pub fn parse_duration(s: &str) -> u64 {
     let (num, unit) = s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()));
     let n: u64 = num.parse().unwrap_or(10);
     let secs = match unit.trim() {
-        "m" | "min" => n * 60,
-        "h" => n * 3600,
+        "m" | "min" => n.saturating_mul(60),
+        "h" => n.saturating_mul(3600),
         _ => n,
     };
     secs.min(86_400)

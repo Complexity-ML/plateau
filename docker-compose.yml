@@ -9,6 +9,11 @@ services:
     environment:
       DATABASE_URL: postgres://plateau:plateau@postgres:5432/plateau
       TEMPORAL_ADDRESS: temporal:7233
+      PLATEAU_INBOUND_TOKEN: ${PLATEAU_INBOUND_TOKEN:-}
+      PLATEAU_LLM_PROJECT: ${PLATEAU_LLM_PROJECT:-}
+      PLATEAU_LLM_URL: ${PLATEAU_LLM_URL:-}
+      PLATEAU_LLM_MODEL: ${PLATEAU_LLM_MODEL:-}
+      PLATEAU_LLM_KEY: ${PLATEAU_LLM_KEY:-}
       # URL publique : sert d'identifiant au serveur MCP et OAuth (https://… en production).
       PLATEAU_PUBLIC_URL: ${PLATEAU_PUBLIC_URL:-http://localhost:8080}
       # Si défini, créer un compte Plateau demande ce code d'invitation.

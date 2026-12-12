@@ -15,11 +15,18 @@ pub fn now_ms() -> f64 {
 }
 
 /// Écrit plusieurs entrées `(map, clé, valeur)` dans une seule transaction Yjs.
-pub async fn write(rooms: &Rooms, project: Uuid, entries: Vec<(&'static str, String, Value)>) -> anyhow::Result<()> {
+pub async fn write(
+    rooms: &Rooms,
+    project: Uuid,
+    entries: Vec<(&'static str, String, Value)>,
+) -> anyhow::Result<()> {
     let room = rooms.get(project).await?;
     room.with_doc(|doc| {
         // Les maps racine sont prises AVANT la transaction d'écriture.
-        let maps: Vec<_> = entries.iter().map(|(m, _, _)| doc.get_or_insert_map(*m)).collect();
+        let maps: Vec<_> = entries
+            .iter()
+            .map(|(m, _, _)| doc.get_or_insert_map(*m))
+            .collect();
         let mut txn = doc.transact_mut();
         for ((_, key, value), map) in entries.iter().zip(maps) {
             let any = Any::from_json(&value.to_string()).unwrap_or(Any::Null);
@@ -46,7 +53,13 @@ fn trim(v: &Value) -> Value {
     }
 }
 
-pub fn card_entry(card: &str, run: &str, status: &str, message: &str, out: Option<&Value>) -> (&'static str, String, Value) {
+pub fn card_entry(
+    card: &str,
+    run: &str,
+    status: &str,
+    message: &str,
+    out: Option<&Value>,
+) -> (&'static str, String, Value) {
     (
         "live",
         format!("card:{card}"),
@@ -54,7 +67,50 @@ pub fn card_entry(card: &str, run: &str, status: &str, message: &str, out: Optio
     )
 }
 
-pub fn wire_entry(wire: &str, run: &str, value: &Value, count: u64) -> (&'static str, String, Value) {
+/// Noms uniquement, y compris si l'aperçu du contenu est tronqué.
+fn field_paths(data: &Value) -> Vec<String> {
+    fn visit(data: &Value, path: &str, depth: usize, out: &mut Vec<String>) {
+        if depth >= 7 || out.len() >= 80 {
+            return;
+        }
+        let mut add = |key: &str, v: &Value| {
+            if key.is_empty() || key.contains(['.', '{', '}']) || key.len() > 96 || out.len() >= 80
+            {
+                return;
+            }
+            let key = if path.is_empty() {
+                key.to_string()
+            } else {
+                format!("{path}.{key}")
+            };
+            out.push(key.clone());
+            visit(v, &key, depth + 1, out);
+        };
+        match data {
+            Value::Object(m) => {
+                for (k, v) in m.iter().take(80) {
+                    add(k, v);
+                }
+            }
+            Value::Array(a) => {
+                for (i, v) in a.iter().take(3).enumerate() {
+                    add(&i.to_string(), v);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut fields = Vec::new();
+    visit(data, "", 0, &mut fields);
+    fields
+}
+
+pub fn wire_entry(
+    wire: &str,
+    run: &str,
+    value: &Value,
+    count: u64,
+) -> (&'static str, String, Value) {
     let items = match value {
         Value::Array(a) => a.len(),
         _ => 1,
@@ -62,6 +118,6 @@ pub fn wire_entry(wire: &str, run: &str, value: &Value, count: u64) -> (&'static
     (
         "live",
         format!("wire:{wire}"),
-        json!({ "runId": run, "at": now_ms(), "items": items, "count": count, "sample": sample(value) }),
+        json!({ "runId": run, "at": now_ms(), "items": items, "count": count, "sample": sample(value), "fields": field_paths(value) }),
     )
 }

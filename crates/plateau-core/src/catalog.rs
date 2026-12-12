@@ -135,10 +135,11 @@ fn card(
     icon: &str,
     inputs: Vec<PortSpec>,
     outputs: Vec<PortSpec>,
-    config: Vec<ConfigField>,
+    mut config: Vec<ConfigField>,
     cost: CostModel,
     writes_externally: bool,
 ) -> CardKind {
+    config.insert(0,field("input_path","Données à traiter",ConfigFieldKind::Text,json!("")));
     CardKind {
         id: id.into(),
         family,
@@ -161,20 +162,26 @@ pub fn catalog() -> Vec<CardKind> {
     use CardFamily::*;
     use PortType::*;
     let free = CostModel::default();
+    let inbound = || field("receive", "Accepter les événements externes", ConfigFieldKind::Bool, json!(false));
     vec![
         // ---- Déclencheurs
         card("webhook", Trigger, "Webhook", "Reçoit un appel HTTP et émet un événement.", "trigger",
             vec![], vec![port("out", "Requête", Event)],
-            vec![field("path", "Chemin", ConfigFieldKind::Text, json!("/hooks/nouveau"))],
+            vec![inbound()],
             CostModel { per_1k_runs_eur: 0.02, ..free }, false),
         card("schedule", Trigger, "Horaire", "Déclenche le flux à intervalle régulier.", "trigger",
             vec![], vec![port("out", "Tic", Event)],
             vec![field("cron", "Expression cron", ConfigFieldKind::Text, json!("0 * * * *"))],
             free, false),
-        card("form", Trigger, "Formulaire", "Formulaire public dont chaque envoi devient un événement.", "trigger",
+        card("form", Trigger, "Formulaire", "Reçoit les champs envoyés par le serveur de votre formulaire existant.", "trigger",
             vec![], vec![port("out", "Réponse", Event)],
-            vec![field("title", "Titre", ConfigFieldKind::Text, json!("Nous contacter"))],
+            vec![inbound()],
             CostModel { per_1k_runs_eur: 0.02, ..free }, false),
+        card("inbound_email", Trigger, "Email entrant", "Reçoit les messages transmis par le webhook de votre service de messagerie.", "trigger",
+            vec![], vec![port("out", "Email", Event)], vec![inbound()], free, false),
+        card("map_fields", Logic, "Sélection de champs", "Transforme un événement en message, sans IA. Laissez vide pour tout transmettre.", "flow",
+            vec![port("in", "Événement", Event)], vec![port("out", "Message", Message)],
+            vec![field("mapping", "Un champ par ligne · nom = client.nom", ConfigFieldKind::LongText, json!(""))], free, false),
         // ---- Données
         card("postgres", Data, "Base Postgres", "Base relationnelle managée.", "data",
             vec![port("in", "Écriture", Event)], vec![port("rows", "Lignes", Table)],
@@ -215,25 +222,28 @@ pub fn catalog() -> Vec<CardKind> {
             ],
             free, false),
         // ---- Agents
-        card("agent", Agent, "Agent", "Agent avec consigne, outils et garde-fous (budget, limites, approbations).", "agent",
+        card("agent", Agent, "Agent", "Interprète les événements selon votre mission et renvoie un objet JSON.", "agent",
             vec![port("in", "Contexte", Event)], vec![port("out", "Réponse", Message)],
             vec![
-                field("prompt", "Consigne", ConfigFieldKind::LongText, json!("Tu tries les tickets de support.")),
-                field("model", "Modèle", select(vec![
+                field("mode", "Moteur", select(vec![
+                    opt("llm", "Modèle du serveur", None, None),
+                    opt("demo", "Démo locale · tri du support", None, None),
+                ]), json!("demo")),
+                field("prompt", "Mission et champs de sortie", ConfigFieldKind::LongText, json!("Résume la demande et propose une réponse. Renvoie les champs resume et reponse.")),
+                field("model", "Tarif estimatif du modèle", select(vec![
                     opt("small", "Petit modèle", None, Some(1.0)),
                     opt("medium", "Modèle moyen", None, Some(6.0)),
                     opt("large", "Grand modèle", None, Some(30.0)),
                 ]), json!("medium")),
-                field("budget_eur_day", "Budget max par jour (€)", ConfigFieldKind::Number, json!(20)),
-                field("max_steps", "Étapes max", ConfigFieldKind::Number, json!(8)),
-            ],
-            free, false),
+                field("context", "Contexte supplémentaire", ConfigFieldKind::LongText, json!("")),
+                field("max_steps", "Appels au modèle (1 à 8)", ConfigFieldKind::Number, json!(3)),
+            ], free, false),
         card("human_approval", Agent, "Validation humaine", "Met le flux en pause jusqu'à la décision d'une personne.", "human",
             vec![port("in", "À valider", Message)], vec![port("approved", "Validé", Message)],
-            vec![field("approvers", "Qui valide", ConfigFieldKind::Text, json!("support@exemple.fr"))],
+            vec![field("notice","Objet de la validation",ConfigFieldKind::Text,json!("En attente de validation humaine")), field("approvers", "Validateur indicatif (sans contrôle d’identité)", ConfigFieldKind::Text, json!("support@exemple.fr"))],
             free, false),
         // ---- Logique
-        card("condition", Logic, "Condition", "Oriente le flux selon une règle.", "flow",
+        card("condition", Logic, "Condition", "Comparez deux champs ou un seuil. Exemple : input.total >= 50.", "flow",
             vec![port("in", "Entrée", Message)],
             vec![port("yes", "Oui", Message), port("no", "Non", Message)],
             vec![field("rule", "Règle", ConfigFieldKind::Text, json!("input.priority == \"haute\""))],
@@ -255,11 +265,12 @@ pub fn catalog() -> Vec<CardKind> {
             vec![
                 field("to", "Destinataire", ConfigFieldKind::Text, json!("client@exemple.fr")),
                 field("subject", "Objet", ConfigFieldKind::Text, json!("Votre demande")),
+                field("body","Message (vide = entrée complète)",ConfigFieldKind::LongText,json!("")),
             ],
             CostModel { per_1k_runs_eur: 0.10, ..free }, true),
         card("slack", Output, "Slack", "Publie un message dans un canal Slack.", "out",
             vec![port("in", "Message", Message)], vec![],
-            vec![field("channel", "Canal", ConfigFieldKind::Text, json!("#support"))],
+            vec![field("body","Message (vide = entrée complète)",ConfigFieldKind::LongText,json!("")), field("channel", "Canal", ConfigFieldKind::Text, json!("#support"))],
             free, true),
         // ---- Automatisation bornée (bêta)
         card("cloud_inventory", Automation, "Inventaire cloud", "Liste les ressources cloud du projet (bac à sable de démonstration pour la bêta).", "search",

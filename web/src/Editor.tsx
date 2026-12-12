@@ -16,7 +16,7 @@ import {
 } from "@xyflow/react";
 import { api, euro, type Catalog, type Project } from "./api";
 import { CanvasDoc, newId, useConnected, usePeers, useYMap, useYRecord, type BoundsLive, type CardLive, type RunEntry, type WireLive } from "./collab";
-import { payloadOf, seedCleanup, seedDemo } from "./demo";
+import { payloadOf, seedCleanup, seedDemo, seedOrders } from "./demo";
 import { TypedEdgeView, type TypedEdge } from "./edges";
 import { FAMILY_COLOR, Icon } from "./icons";
 import { CardInspector, ZoneInspector } from "./Inspector";
@@ -57,7 +57,7 @@ export function Editor({ projectId }: { projectId: string }) {
     const demo = location.hash.match(/\?demo(?:=(\w+))?/);
     if (demo) {
       doc.provider.once("sync", (synced: boolean) => {
-        if (synced && doc.cards.size === 0) (demo[1] === "cleanup" ? seedCleanup : seedDemo)(doc);
+        if (synced && doc.cards.size === 0) (demo[1] === "cleanup" ? seedCleanup : demo[1] === "orders" ? seedOrders : seedDemo)(doc);
         history.replaceState(null, "", `#/p/${projectId}`);
       });
     }
@@ -429,7 +429,7 @@ function Canvas({
     const p = viewCenter();
     const jitter = () => Math.round((Math.random() - 0.5) * 80);
     const id = newId("c");
-    const card: CardInstance = { id, kind: kindId, label: kind.label, x: p.x - 100 + jitter(), y: p.y - 35 + jitter(), config: {} };
+    const card: CardInstance = { id, kind: kindId, label: kind.label, x: p.x - 100 + jitter(), y: p.y - 35 + jitter(), config: kindId === "agent" ? {mode:"llm"} : {} };
     const zone = Array.from(cd.zones.values()).find((z) => p.x >= z.x && p.x <= z.x + z.width && p.y >= z.y && p.y <= z.y + z.height);
     if (zone) card.zoneId = zone.id;
     cd.cards.set(id, card);

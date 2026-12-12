@@ -137,12 +137,12 @@ async fn report(
     Ok(())
 }
 
-async fn run_card(ctx: &WorkflowContext<FlowWorkflow>, input: &RunInput, card: &str, value: Value) -> WorkflowResult<CardOutcome> {
-    let c = input.plan.card(card).cloned().expect("carte du plan");
+async fn run_card(ctx: &WorkflowContext<FlowWorkflow>, input: &RunInput, c: plateau_core::CardInstance, value: Value) -> WorkflowResult<CardOutcome> {
+    let card = c.id.clone();
     Ok(ctx
         .execute_activity(
             Activities::run_card,
-            RunCardCall { project: input.project, run_id: input.run_id.clone(), card: c, input: value, out_wires: out_wires(&input.plan, card) },
+            RunCardCall { project: input.project, run_id: input.run_id.clone(), card: c, input: value, out_wires: out_wires(&input.plan, &card) },
             opts(),
         )
         .await?)
@@ -179,10 +179,17 @@ async fn execute(ctx: &mut WorkflowContext<FlowWorkflow>, input: &RunInput) -> W
         // Une carte qu'aucun fil n'a atteinte (branche non prise) est sautée.
         let Some(value) = value else { continue };
         done.insert(step.id.clone());
+        let (resolved,value) = match super::dynamic::resolve(step,value,&input.payload,&outputs) {
+            Ok(pair)=>pair,
+            Err(e)=>{
+                report(ctx,input,&step.id,"error",&e,BTreeMap::new()).await?;
+                return Ok(Err(Halt::Failed(format!("{} : {e}",step.label))));
+            }
+        };
 
         match input.roles.get(&step.id).cloned().unwrap_or(Role::Normal) {
             Role::Human => {
-                report(ctx, input, &step.id, "waiting", "En attente de validation humaine", BTreeMap::new()).await?;
+                report(ctx, input, &step.id, "waiting", resolved.config.get("notice").and_then(Value::as_str).unwrap_or("En attente de validation humaine"), BTreeMap::from([("preview".into(),value.clone())])).await?;
                 match wait_decision(ctx, &step.id).await? {
                     None => return Ok(Err(Halt::Stopped(stopped(ctx).unwrap_or_default()))),
                     Some(true) => {
@@ -194,6 +201,7 @@ async fn execute(ctx: &mut WorkflowContext<FlowWorkflow>, input: &RunInput) -> W
                 }
             }
             Role::Wait { secs } => {
+                let secs = resolved.config.get("duration").and_then(Value::as_str).map(super::parse_duration).unwrap_or(secs);
                 report(ctx, input, &step.id, "running", format!("Attente de {secs} s"), BTreeMap::new()).await?;
                 ctx.timer(Duration::from_secs(secs)).await;
                 let o = BTreeMap::from([("out".to_string(), value)]);
@@ -209,7 +217,7 @@ async fn execute(ctx: &mut WorkflowContext<FlowWorkflow>, input: &RunInput) -> W
                 }
             }
             Role::Normal | Role::Verify => {
-                let outcome = run_card(ctx, input, &step.id, value).await?;
+                let outcome = run_card(ctx, input, resolved, value).await?;
                 if !outcome.ok {
                     return Ok(Err(Halt::Failed(format!("{} : {}", step.label, outcome.message))));
                 }
@@ -293,9 +301,19 @@ async fn bounded(
 
         // La séquence : les cartes entre les Bornes et la Vérification.
         let mut seq_incident: Option<String> = None;
+        outputs.retain(|(id, _), _| !segment.contains(id));
         for card in segment {
             let Some(v) = input_of(&input.plan, outputs, card) else { continue };
-            let outcome = run_card(ctx, input, card, v).await?;
+            let step = input.plan.card(card).expect("carte du segment");
+            let (resolved,v) = match super::dynamic::resolve(step,v,&input.payload,outputs) {
+                Ok(pair)=>pair,
+                Err(e)=>{
+                    report(ctx,input,card,"error",&e,BTreeMap::new()).await?;
+                    seq_incident=Some(e);
+                    break;
+                }
+            };
+            let outcome = run_card(ctx, input, resolved, v).await?;
             if !outcome.ok {
                 seq_incident = Some(outcome.message.clone());
                 break;

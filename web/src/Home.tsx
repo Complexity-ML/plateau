@@ -10,7 +10,7 @@ export function Home() {
     api.projects().then(setProjects).catch((e) => setError(String(e)));
   }, []);
 
-  const create = async (n: string, demo?: "support" | "cleanup") => {
+  const create = async (n: string, demo?: "support" | "cleanup" | "orders") => {
     if (!n.trim()) return;
     try {
       const p = await api.createProject(n.trim());
@@ -46,6 +46,9 @@ export function Home() {
           <button type="submit" className="primary">Créer</button>
         </form>
         <div className="examples">
+          <button className="ghost" onClick={() => create("Commandes sur mesure", "orders")}>
+            Exemple « Commandes sur mesure » · sans IA
+          </button>
           <button className="ghost" onClick={() => create("Tri des tickets de support", "support")}>
             Exemple « Tri des tickets de support »
           </button>

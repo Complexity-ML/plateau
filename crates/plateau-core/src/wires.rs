@@ -60,7 +60,7 @@ pub fn bridge_for(from: PortType, to: PortType) -> Option<&'static str> {
     match (from, to) {
         (Event, Table) => Some("postgres"),
         (Event, File) => Some("storage"),
-        (Event, Message) => Some("agent"),
+        (Event, Message) => Some("map_fields"),
         (Table, Event) => Some("queue"),
         (File, Table) => Some("code_python"),
         (Message, Table) => Some("code_typescript"),

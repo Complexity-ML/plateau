@@ -10,7 +10,7 @@ import type { Zone } from "./types/generated/Zone";
 import type { BoundsState } from "./types/generated/BoundsState";
 
 export type CardLive = { status: string; message: string; runId: string; at: number; sample?: unknown };
-export type WireLive = { runId: string; at: number; items: number; count: number; sample?: unknown };
+export type WireLive = { fields?: string[]; runId: string; at: number; items: number; count: number; sample?: unknown };
 export type BoundsLive = {
   runId: string;
   at: number;

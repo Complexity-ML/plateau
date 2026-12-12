@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, euro, type Catalog, type SandboxSummary } from "./api";
 import type { BoundsLive, CanvasDoc, CardLive, RunEntry } from "./collab";
+import { suggestions } from "./bindings";
 import { DEFAULT_PAYLOAD } from "./demo";
 import { STATUS_LABEL } from "./nodes";
 import { FAMILY_COLOR, Icon } from "./icons";
@@ -104,6 +105,9 @@ export function CardInspector({
 }) {
   const kind = catalog.cards.find((c) => c.id === card.kind);
   if (!kind) return <aside className="inspector">Type de carte inconnu : {card.kind}</aside>;
+  const paths = suggestions(cd, card);
+  const patch = (key: string, value: unknown) => cd.patchCard(card.id, { config: { ...card.config, [key]: value } });
+  const demo = card.kind === "agent" && card.config.mode !== "llm";
   const color = (t: string) => catalog.portTypes.find((p) => p.id === t);
   return (
     <aside className="inspector">
@@ -118,7 +122,7 @@ export function CardInspector({
       </div>
       <p className="muted small">{kind.description}</p>
       {kind.writes_externally && (
-        <div className="banner warn">Cette carte écrit vers l'extérieur : chaque envoi est soumis à approbation par défaut.</div>
+        <div className="banner warn">Action simulée. Ajoutez une carte Validation humaine pour demander un accord.</div>
       )}
 
       <h3>Coût estimé</h3>
@@ -141,16 +145,55 @@ export function CardInspector({
       </ul>
 
       {kind.config.length > 0 && <h3>Réglages</h3>}
-      {kind.config.map((f) => (
-        <label key={f.key} className="field">
+      {kind.config.map((f) => {
+        if (demo && !["mode","input_path"].includes(f.key)) return null;
+        const value = card.config[f.key] ?? f.default;
+        const path = f.key === "input_path";
+        const dynamic = ["to","channel","subject","body","duration","route","filter","size","gb","notice","context"].includes(f.key);
+        const typed = f.kind.type === "select" || f.kind.type === "number";
+        const bound = typeof value === "string" && value.startsWith("{{");
+        return <div key={f.key} className="field">
           <span>{f.label}</span>
-          <Field
-            field={f}
-            value={card.config[f.key] ?? f.default}
-            onChange={(v) => cd.patchCard(card.id, { config: { ...card.config, [f.key]: v } })}
-          />
+          {path ? <input placeholder="Entrée complète" value={String(value)} onChange={e => patch(f.key,e.target.value)} />
+            : dynamic && typed && bound ? <input value={String(value)} onChange={e=>patch(f.key,e.target.value || f.default)} />
+            : <Field field={f} value={value} onChange={v => patch(f.key,v)} />}
+          {(path || dynamic) && <select className="binding" aria-label={"Source de " + f.label} value="" onChange={e => {
+            const key = e.target.value;
+            if (key === "-") return patch(f.key, f.default);
+            const prefix = typed || value === f.default ? "" : String(value);
+            patch(f.key, path ? key : prefix + "{{" + key + "}}");
+          }}>
+            <option disabled value="">{path ? "Choisir les données…" : "Insérer une donnée…"}</option>
+            <option value="-">Rétablir la valeur par défaut</option>
+            {paths.map(([key,label]) => <option key={key} value={key}>{label}</option>)}
+          </select>}
+          {f.key === "mapping" && <select className="binding" value="" aria-label="Ajouter un champ reçu" onChange={e=>{
+            const key = e.target.value;
+            patch(f.key, [value, key.split(".").at(-1) + " = " + key].filter(Boolean).join("\n"));
+          }}>
+            <option value="" disabled>Ajouter un champ reçu…</option>
+            {paths.filter(([key])=>key.startsWith("input.")).map(([key])=><option key={key} value={key.slice(6)}>{key.slice(6)}</option>)}
+          </select>}
+          {path && <small className="muted">input désigne l’entrée de la carte, event la demande initiale. Exécutez le flux pour découvrir les champs.</small>}
+        </div>;
+      })}
+      {kind.id === "agent" && !demo && <>
+        <label className="field">Outil de recherche en lecture seule
+          <select value={String(card.config.lookup_card ?? "")} onChange={e=>patch("lookup_card",e.target.value)}>
+            <option value="">Aucun accès</option>
+            {[...cd.cards.values()].filter(c=>c.kind==="postgres").map(c=><option key={c.id} value={c.id}>{c.label}</option>)}
+          </select>
         </label>
-      ))}
+        <p className="small muted">Le modèle configuré sur le serveur reçoit les données de l’entrée et les lignes consultées. Utilisez des données de test sur une instance partagée.</p>
+      </>}
+      {["form","webhook","inbound_email"].includes(kind.id) && <>
+        <h3>Réception serveur à serveur</h3>
+        <pre className="sample">{location.origin + "/api/inbound/" + projectId + "/" + encodeURIComponent(card.id)}</pre>
+        <p className="small muted">POST JSON ou formulaire encodé. Le serveur source doit fournir le jeton Bearer de l’instance. Ne le placez jamais dans une page publique.</p>
+        {location.protocol !== "https:" && <p className="small banner warn">Utilisez HTTPS avant toute transmission hors de la machine locale.</p>}
+      </>}
+      {["code_python","code_typescript","container","http_api","storage","schedule","loop","queue"].includes(kind.id) &&
+        <p className="small banner warn">Simulation · {kind.id === "schedule" ? "déclenchement manuel uniquement" : ["loop","queue"].includes(kind.id) ? "lot transmis en une fois" : "aucun service externe exécuté"}</p>}
 
       {kind.family === "trigger" && (
         <>

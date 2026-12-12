@@ -23,7 +23,7 @@ pub struct CardOutcome {
 }
 
 impl CardOutcome {
-    fn ok(message: impl Into<String>, port: &str, value: Value) -> Self {
+    pub(super) fn ok(message: impl Into<String>, port: &str, value: Value) -> Self {
         Self { ok: true, message: message.into(), outputs: BTreeMap::from([(port.to_string(), value)]), incident: None }
     }
     fn done(message: impl Into<String>) -> Self {
@@ -40,7 +40,7 @@ fn cfg<'a>(card: &'a CardInstance, key: &str, default: &'a str) -> &'a str {
 
 pub async fn run(db: &PgPool, project: Uuid, card: &CardInstance, input: Value) -> anyhow::Result<CardOutcome> {
     Ok(match card.kind.as_str() {
-        "webhook" | "schedule" | "form" => CardOutcome::ok("Déclenché", "out", input),
+        "webhook" | "schedule" | "form" | "inbound_email" => CardOutcome::ok("Déclenché", "out", input),
         "postgres" => {
             insert_row(db, project, &card.id, &input).await?;
             let rows = latest_rows(db, project, &card.id, 20).await?;
@@ -60,15 +60,22 @@ pub async fn run(db: &PgPool, project: Uuid, card: &CardInstance, input: Value) 
             "out",
             input,
         ),
-        "agent" => agent(card, &input),
+        "map_fields" => match super::dynamic::project(&input,cfg(card,"mapping","")) {
+            Ok(v)=>CardOutcome::ok("Champs transmis","out",v),
+            Err(e)=>CardOutcome::error(e)
+        },
+        "agent" if cfg(card,"mode","llm")=="demo" => agent(card,&input),
+        "agent" => super::agent::execute(db,project,card,&input).await?,
         "condition" => condition(card, &input),
         "http_api" => {
             insert_row(db, project, &card.id, &input).await?;
-            CardOutcome::done(format!("Données publiées sur {}", cfg(card, "route", "la route")))
+            CardOutcome::done(format!("Publication simulée sur {}", cfg(card, "route", "la route")))
         }
         "email" | "slack" => {
             let to = if card.kind == "email" { cfg(card, "to", "?") } else { cfg(card, "channel", "?") };
-            insert_row(db, project, &card.id, &json!({ "to": to, "message": input })).await?;
+            let body = cfg(card,"body","");
+            let message = if body.is_empty() {input} else {json!(body)};
+            insert_row(db, project, &card.id, &json!({ "to": to, "subject":cfg(card,"subject",""),"message": message })).await?;
             CardOutcome::done(format!("Ajouté à la boîte d'envoi pour {to} (aucun envoi réel sans identifiants)"))
         }
         "cloud_inventory" => {
@@ -123,22 +130,29 @@ fn agent(card: &CardInstance, input: &Value) -> CardOutcome {
 
 // ---------------------------------------------------------------- condition
 
-/// Règle simple : `input.champ == "valeur"` ou `!=`, avec une chaîne, un nombre ou un booléen.
+/// Comparaison sans interpréter le contenu des champs comme du code.
 pub fn eval_rule(rule: &str, input: &Value) -> Result<bool, String> {
-    let (op, eq) = if rule.contains("!=") { ("!=", false) } else if rule.contains("==") { ("==", true) } else { return Err(format!("règle non comprise : {rule}")) };
-    let (left, right) = rule.split_once(op).unwrap();
-    let path = left.trim().strip_prefix("input.").unwrap_or(left.trim());
-    let mut cur = input;
-    for part in path.split('.').filter(|p| !p.is_empty()) {
-        cur = cur.get(part).unwrap_or(&Value::Null);
-    }
-    let right = right.trim();
-    let expected: Value = if let Some(s) = right.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
-        Value::String(s.to_string())
-    } else {
-        serde_json::from_str(right).unwrap_or(Value::String(right.to_string()))
+    let pos = rule.find(['=', '!', '<', '>']).ok_or("Comparateur absent")?;
+    let (left, rest) = rule.split_at(pos);
+    let op = ["==", "!=", ">=", "<=", ">", "<"].into_iter()
+        .find(|op| rest.starts_with(op)).ok_or("Comparateur inconnu")?;
+    let read = |key: &str| {
+        if key == "input" { return Ok(input); }
+        super::dynamic::at(input, key.strip_prefix("input.").unwrap_or(key))
+            .ok_or_else(|| format!("Champ absent : {key}"))
     };
-    Ok((cur == &expected) == eq)
+    let cur = read(left.trim())?;
+    let right = rest[op.len()..].trim();
+    if right.is_empty() { return Err("Valeur de comparaison absente".into()); }
+    let expected = if right.starts_with("input.") { read(right)?.clone() } else {
+        serde_json::from_str(right).unwrap_or_else(|_| json!(right))
+    };
+    if op == "==" { return Ok(cur == &expected); }
+    if op == "!=" { return Ok(cur != &expected); }
+    let number = |v:&Value| v.as_f64().or_else(||v.as_str()?.parse::<f64>().ok())
+        .filter(|n| n.is_finite()).ok_or("Deux nombres sont attendus");
+    let (a,b) = (number(cur)?,number(&expected)?);
+    Ok(match op { ">" => a>b, "<" => a<b, ">=" => a>=b, _ => a<=b })
 }
 
 fn condition(card: &CardInstance, input: &Value) -> CardOutcome {
@@ -366,6 +380,9 @@ mod tests {
         assert!(!eval_rule("input.intent != \"remboursement\"", &v).unwrap());
         assert!(eval_rule("input.n == 3", &v).unwrap());
         assert!(eval_rule("input.deep.ok == true", &v).unwrap());
+        assert!(eval_rule("input.n >= 3", &v).unwrap());
+        assert!(eval_rule("input.n < input.limit", &json!({"n":"2","limit":5})).unwrap());
+        assert!(eval_rule("input.missing != 4", &v).is_err());
         assert!(eval_rule("nimporte quoi", &v).is_err());
     }
 

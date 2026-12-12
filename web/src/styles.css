@@ -221,3 +221,7 @@ button.stop { background: #B4372E; color: #fff; border-color: #B4372E; }
 .proposal { background: #fff; border: 1.5px solid #6A3FC4; border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 20px rgba(22, 23, 27, 0.12); display: grid; gap: 6px; }
 .proposal-head { font-size: 13px; }
 .proposal-reason { font-size: 13px; color: var(--muted); }
+
+.inspector .field > * { min-width: 0; max-width: 100%; }
+.inspector .binding { color: #2457c5; background: #edf3fd; border: 0; font-size: 12px; }
+.inspector .field small { font-weight: 400; line-height: 1.45; }

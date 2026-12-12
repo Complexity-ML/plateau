@@ -1,6 +1,7 @@
 //! Serveur Plateau : API HTTP (Axum), synchronisation Yjs du canevas, persistance Postgres.
 
 mod api;
+mod inbound;
 mod auth;
 mod db;
 mod engine;

@@ -4,6 +4,8 @@ mod accounts;
 mod api;
 mod inbound;
 mod auth;
+mod canvas_edit;
+mod connectors;
 mod db;
 mod engine;
 mod environments;
@@ -58,6 +60,7 @@ async fn main() -> anyhow::Result<()> {
     // API et synchro du canevas : connexion obligatoire, accès limité aux projets visibles.
     let protected = Router::new()
         .merge(api::router())
+        .merge(connectors::router())
         .merge(environments::router())
         .merge(accounts::router())
         .layer(axum::middleware::from_fn_with_state(state.clone(), accounts::guard));

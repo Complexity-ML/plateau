@@ -114,6 +114,10 @@ async fn member(
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub async fn create_for(s:&AppState,user:Uuid,name:String,team_id:Option<Uuid>)->ApiResult<db::Project>{
+    Ok(insert(s,user,New{name,team_id},None).await?.0)
+}
+
 async fn insert(
     s: &AppState,
     user: Uuid,

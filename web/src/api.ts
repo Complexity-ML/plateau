@@ -66,7 +66,11 @@ const send = <T>(url: string, method: string, body?: unknown) =>
     body: body === undefined ? undefined : JSON.stringify(body),
   }).then((r) => json<T>(r));
 
+export type Grant = { id:string; name:string; authorizedAt:string; lastUsedAt:string|null; expiresAt:string; canEdit:boolean };
 export const api = {
+  connectors: () => send<{ url:string; grants:Grant[] }>("/api/connectors","GET"),
+  editGrant: (id:string,canEdit:boolean) => send<void>("/api/connectors/"+id,"PATCH",{canEdit}),
+  revokeGrant: (id:string) => send<void>("/api/connectors/"+id,"DELETE"),
   me: () => fetch("/api/auth/me").then((r) => json<Me>(r)),
   login: (email: string, password: string) => send<{ user: User }>("/api/auth/login", "POST", { email, password }),
   signup: (email: string, password: string, invite?: string) =>

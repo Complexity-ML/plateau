@@ -53,7 +53,7 @@ function ImportForm({source,close,saved}:{source?:Source;close:()=>void;saved:(i
     <form onSubmit={e=>{e.preventDefault();void save();}}>
       <CardHeader>
         <CardTitle>{source?"Remplacer la description":"Importer un environnement"}</CardTitle>
-        <CardDescription>Choisissez une description OpenAPI 3 ou un manifeste JSON. Le registre est partagé sur cette instance : n’importez aucun secret ni donnée client.</CardDescription>
+        <CardDescription>Choisissez une description OpenAPI 3 ou un manifeste JSON. Les projets associés verront cette description. Gardez les secrets et les données client hors du fichier.</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>
@@ -133,7 +133,7 @@ export function Environments({user,projectId,onLogout}:{user:User;projectId?:str
     {projectId && <Button variant="ghost" asChild><a href={"#/p/"+projectId}><ArrowLeftIcon/>{project?.name??"Retour au projet"}</a></Button>}
     <Button onClick={()=>setEdit(null)}><PlusIcon/>Importer</Button>
   </>}>
-    <p className="max-w-2xl text-sm text-muted-foreground">Les sources sont partagées sur cette instance. Explorez leurs capacités avant de les associer à vos projets.</p>
+    <p className="max-w-2xl text-sm text-muted-foreground">Retrouvez les services que vos projets peuvent consulter. Un import décrit un service sans le connecter. Pour autoriser un assistant à accéder à Plateau, ouvrez <a className="underline" href="#/connectors">Connecteurs</a>.</p>
     {error && <Alert variant="destructive"><AlertDescription className="flex items-center gap-3">{error}<Button size="sm" variant="outline" onClick={reload}>Réessayer</Button></AlertDescription></Alert>}
     <div className="grid items-start gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
       <Card className="gap-2 py-3">

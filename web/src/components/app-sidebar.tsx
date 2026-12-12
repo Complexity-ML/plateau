@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronsUpDownIcon, FolderKanbanIcon, KeyRoundIcon, LogOutIcon, MonitorIcon, MoonIcon, ServerIcon, ShieldIcon, SunIcon, UsersIcon } from "lucide-react";
+import { ChevronsUpDownIcon, PlugIcon, FolderKanbanIcon, KeyRoundIcon, LogOutIcon, MonitorIcon, MoonIcon, ServerIcon, ShieldIcon, SunIcon, UsersIcon } from "lucide-react";
 import { useTheme } from "next-themes";
 import { api, type User } from "@/api";
 import { PasswordDialog } from "@/components/password-dialog";
@@ -32,11 +32,12 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 
-export type Section = "projects" | "environments" | "teams" | "admin";
+export type Section = "projects" | "environments" | "teams" | "connectors" | "admin";
 
 const NAV: { id: Section; label: string; href: string; icon: typeof FolderKanbanIcon }[] = [
   { id: "projects", label: "Mes projets", href: "#/", icon: FolderKanbanIcon },
   { id: "environments", label: "Environnements", href: "#/environments", icon: ServerIcon },
+  { id: "connectors", label: "Connecteurs", href: "#/connectors", icon: PlugIcon },
   { id: "teams", label: "Équipes", href: "#/teams", icon: UsersIcon },
 ];
 

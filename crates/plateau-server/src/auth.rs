@@ -33,6 +33,7 @@ pub struct McpUser {
     pub id: Uuid,
     pub email: String,
     pub client: String,
+    pub can_edit: bool,
 }
 
 /// Réglages publics : l'URL par laquelle Claude et ChatGPT joignent ce serveur (HTTPS en production).
@@ -380,6 +381,7 @@ fn consent_form(s: &AppState, p: &AuthorizeParams, client: &str, error: Option<&
 <ul><li>lire vos projets, leurs cartes, leur état, leurs erreurs et leurs coûts ;</li>
 <li>proposer des exécutions, que vous validez ensuite dans Plateau ;</li>
 <li>arrêter des exécutions en cours.</li></ul>
+<p>La création de projets et la modification des plateaux sont désactivées par défaut. Vous pouvez les autoriser ou retirer cet accès dans Connecteurs.</p>
 <p class="muted">Aucune clé API n'est demandée : le modèle tourne avec votre abonnement {client}.</p>
 {err}
 {login}"#,
@@ -556,14 +558,16 @@ async fn exchange_code(s: &AppState, client_id: &str, f: &TokenForm) -> Grant {
             return Err(("invalid_target", "ressource différente de l'autorisation"));
         }
     }
-    issue(s, client_id, row.get("user_id"), &row.get::<String, _>("scope"), resource.as_deref()).await
+    let grant:Uuid=sqlx::query_scalar("INSERT INTO mcp_grants(user_id,client_id) VALUES($1,$2) RETURNING id")
+        .bind(row.get::<Uuid,_>("user_id")).bind(client_id).fetch_one(&s.db).await.map_err(|_| ("server_error","erreur interne"))?;
+    issue(s, grant, client_id, row.get("user_id"), &row.get::<String, _>("scope"), resource.as_deref()).await
 }
 
 async fn refresh(s: &AppState, client_id: &str, f: &TokenForm) -> Grant {
     let Some(rt) = &f.refresh_token else { return Err(("invalid_request", "refresh_token requis")) };
     // Rotation : l'ancien jeton de rafraîchissement est invalidé.
     let row = sqlx::query(
-        "DELETE FROM oauth_tokens WHERE token_hash = $1 AND kind = 'refresh' RETURNING client_id, user_id, scope, resource, expires_at > now() AS valid",
+        "DELETE FROM oauth_tokens WHERE token_hash = $1 AND kind = 'refresh' RETURNING grant_id, client_id, user_id, scope, resource, expires_at > now() AS valid",
     )
     .bind(sha256_hex(rt))
     .fetch_optional(&s.db)
@@ -574,16 +578,16 @@ async fn refresh(s: &AppState, client_id: &str, f: &TokenForm) -> Grant {
         return Err(("invalid_grant", "jeton de rafraîchissement invalide"));
     }
     let resource: Option<String> = row.get("resource");
-    issue(s, client_id, row.get("user_id"), &row.get::<String, _>("scope"), resource.as_deref()).await
+    issue(s, row.get("grant_id"), client_id, row.get("user_id"), &row.get::<String, _>("scope"), resource.as_deref()).await
 }
 
-async fn issue(s: &AppState, client_id: &str, user: Uuid, scope: &str, resource: Option<&str>) -> Grant {
+async fn issue(s: &AppState, grant: Uuid, client_id: &str, user: Uuid, scope: &str, resource: Option<&str>) -> Grant {
     let access = random_token();
     let refresh = random_token();
     let insert = |hash: String, kind: &'static str, secs: i64| {
         sqlx::query(
-            "INSERT INTO oauth_tokens (token_hash, kind, client_id, user_id, scope, resource, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7))",
+            "INSERT INTO oauth_tokens (token_hash, kind, client_id, user_id, scope, resource, expires_at, grant_id)
+             VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7), $8)",
         )
         .bind(hash)
         .bind(kind)
@@ -592,6 +596,7 @@ async fn issue(s: &AppState, client_id: &str, user: Uuid, scope: &str, resource:
         .bind(scope.to_string())
         .bind(resource.map(str::to_string))
         .bind(secs as f64)
+        .bind(grant)
         .execute(&s.db)
     };
     insert(sha256_hex(&access), "access", ACCESS_SECS).await.map_err(|_| ("server_error", "erreur interne"))?;
@@ -625,8 +630,8 @@ pub async fn require_token(State(s): State<AppState>, mut req: Request, next: Ne
     };
     let Some(token) = bearer else { return unauthorized(false) };
     let row = sqlx::query(
-        "SELECT t.user_id, t.resource, u.email, coalesce(c.name, 'Assistant') AS client
-         FROM oauth_tokens t JOIN users u ON u.id = t.user_id JOIN oauth_clients c ON c.id = t.client_id
+        "SELECT t.user_id, t.resource, t.grant_id, g.can_edit, u.email, coalesce(c.name, 'Assistant') AS client
+         FROM oauth_tokens t JOIN mcp_grants g ON g.id=t.grant_id JOIN users u ON u.id = t.user_id JOIN oauth_clients c ON c.id = t.client_id
          WHERE t.token_hash = $1 AND t.kind = 'access' AND t.expires_at > now()",
     )
     .bind(sha256_hex(&token))
@@ -639,7 +644,9 @@ pub async fn require_token(State(s): State<AppState>, mut req: Request, next: Ne
             return unauthorized(true);
         }
     }
-    req.extensions_mut().insert(McpUser { id: row.get("user_id"), email: row.get("email"), client: row.get("client") });
+    let _ = sqlx::query("UPDATE mcp_grants SET last_used_at=now() WHERE id=$1 AND (last_used_at IS NULL OR last_used_at < now()-interval '1 minute')")
+        .bind(row.get::<Uuid,_>("grant_id")).execute(&s.db).await;
+    req.extensions_mut().insert(McpUser { can_edit: row.get("can_edit"), id: row.get("user_id"), email: row.get("email"), client: row.get("client") });
     next.run(req).await
 }
 

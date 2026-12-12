@@ -9,6 +9,7 @@ import { Environments } from "./Environments";
 import { Login } from "./Login";
 import { Editor } from "./Editor";
 import { ProjectsPage } from "./pages/Projects";
+import { ConnectorsPage } from "./pages/Connectors";
 import { TeamsPage } from "./pages/Teams";
 import { AdminPage } from "./pages/Admin";
 import { Toaster } from "@/components/ui/sonner";
@@ -61,6 +62,7 @@ function App() {
   if (env) return <Environments user={user} projectId={env[1]} onLogout={refresh} />;
   const m = hash.match(/^#\/p\/([0-9a-f-]{36})/);
   if (m) return <Editor key={m[1]} projectId={m[1]} />;
+  if (hash === "#/connectors") return <ConnectorsPage user={user} onLogout={refresh} />;
   if (hash.startsWith("#/teams")) return <TeamsPage user={user} onLogout={refresh} />;
   if (hash.startsWith("#/admin") && user.isAdmin) return <AdminPage user={user} onLogout={refresh} />;
   return <ProjectsPage user={user} onLogout={refresh} />;

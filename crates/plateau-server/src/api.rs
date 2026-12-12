@@ -25,12 +25,13 @@ pub fn router() -> Router<AppState> {
         .route("/api/projects/{id}/sandbox", get(sandbox))
         .route("/api/projects/{id}/sandbox/reset", axum::routing::post(reset_sandbox))
         .route("/api/projects/{id}/bounds/{card}/reset", axum::routing::post(reset_bounds))
+        .route("/api/projects/{id}/proposals/{proposal}/decision", axum::routing::post(decide_proposal))
         .route("/api/projects/{id}/canvas", get(canvas))
         .route("/api/projects/{id}/cost", get(cost))
         .route("/ws/{id}", get(ws))
 }
 
-struct ApiError(StatusCode, String);
+pub struct ApiError(pub StatusCode, pub String);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -45,7 +46,7 @@ impl<E: std::fmt::Display> From<E> for ApiError {
     }
 }
 
-type ApiResult<T> = Result<T, ApiError>;
+pub type ApiResult<T> = Result<T, ApiError>;
 
 async fn health(State(s): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
     sqlx::query("SELECT 1").execute(&s.db).await?;
@@ -153,32 +154,82 @@ struct StartRun {
 }
 
 async fn start_run(State(s): State<AppState>, Path(id): Path<Uuid>, Json(body): Json<StartRun>) -> ApiResult<Json<serde_json::Value>> {
-    let project = require_project(&s, id).await?;
-    if !s.engine.ready().await {
-        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "Le moteur d'exécution (Temporal) n'est pas connecté.".into()));
-    }
+    let (run_id, workflow_id) = launch_run(&s, id, &body.trigger, body.payload).await?;
+    Ok(Json(json!({ "runId": run_id, "workflowId": workflow_id })))
+}
+
+/// Vérifie qu'un flux peut partir de ce déclencheur (plan valide, bêta activée si besoin).
+pub async fn check_run(s: &AppState, id: Uuid, trigger: &str) -> ApiResult<(db::Project, plateau_core::Canvas, plateau_core::plan::Plan)> {
+    let project = require_project(s, id).await?;
     let room = s.rooms.get(id).await?;
     let canvas = room.with_doc(snapshot::canvas);
-    let plan = engine::build(&canvas, &body.trigger).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let plan = engine::build(&canvas, trigger).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     if engine::uses_beta(&plan) && !project.beta_bounded {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
             "Ce flux utilise l'automatisation bornée : activez la bêta sur le projet d'abord.".into(),
         ));
     }
-    let zone = canvas.cards.iter().find(|c| c.id == body.trigger).and_then(|c| c.zone_id.clone());
+    Ok((project, canvas, plan))
+}
+
+/// Démarre une exécution réelle (workflow Temporal). Renvoie (run_id, workflow_id).
+pub async fn launch_run(s: &AppState, id: Uuid, trigger: &str, payload: serde_json::Value) -> ApiResult<(String, String)> {
+    if !s.engine.ready().await {
+        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "Le moteur d'exécution (Temporal) n'est pas connecté.".into()));
+    }
+    let (_, canvas, plan) = check_run(s, id, trigger).await?;
+    let zone = canvas.cards.iter().find(|c| c.id == trigger).and_then(|c| c.zone_id.clone());
     let run_id = engine::new_run_id();
     let run_uuid: Uuid = run_id.parse()?;
     let workflow_id = format!("plateau-{run_id}");
-    db::insert_run(&s.db, run_uuid, id, &workflow_id, &body.trigger, zone.as_deref()).await?;
-    engine::live::write(&s.rooms, id, vec![("runs", run_id.clone(), engine::run_entry(&body.trigger, zone.as_deref(), &workflow_id, &body.payload))]).await?;
+    db::insert_run(&s.db, run_uuid, id, &workflow_id, trigger, zone.as_deref()).await?;
+    engine::live::write(&s.rooms, id, vec![("runs", run_id.clone(), engine::run_entry(trigger, zone.as_deref(), &workflow_id, &payload))]).await?;
     let roles = engine::roles(&plan);
-    let input = engine::workflow::RunInput { project: id, run_id: run_id.clone(), plan, payload: body.payload, roles };
+    let input = engine::workflow::RunInput { project: id, run_id: run_id.clone(), plan, payload, roles };
     if let Err(e) = s.engine.start(input).await {
         tracing::error!(error = %e, "démarrage du workflow");
         return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, format!("Impossible de démarrer l'exécution : {e}")));
     }
-    Ok(Json(json!({ "runId": run_id, "workflowId": workflow_id })))
+    Ok((run_id, workflow_id))
+}
+
+#[derive(Deserialize)]
+struct ProposalDecision {
+    approved: bool,
+}
+
+/// Un humain valide (ou refuse) une exécution proposée par un assistant via MCP.
+async fn decide_proposal(
+    State(s): State<AppState>,
+    Path((id, proposal)): Path<(Uuid, Uuid)>,
+    Json(body): Json<ProposalDecision>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let row: Option<(String, serde_json::Value, String)> =
+        sqlx::query_as("SELECT trigger, payload, status FROM proposals WHERE id = $1 AND project_id = $2")
+            .bind(proposal)
+            .bind(id)
+            .fetch_optional(&s.db)
+            .await?;
+    let (trigger, payload, status) = row.ok_or(ApiError(StatusCode::NOT_FOUND, "proposition introuvable".into()))?;
+    if status != "pending" {
+        return Err(ApiError(StatusCode::CONFLICT, "cette proposition a déjà été traitée".into()));
+    }
+    let (status, run_id) = if body.approved {
+        let (run_id, _) = launch_run(&s, id, &trigger, payload).await?;
+        ("approved", Some(run_id))
+    } else {
+        ("refused", None)
+    };
+    let run_uuid: Option<Uuid> = run_id.as_deref().and_then(|r| r.parse().ok());
+    sqlx::query("UPDATE proposals SET status = $2, run_id = $3, decided_at = now() WHERE id = $1")
+        .bind(proposal)
+        .bind(status)
+        .bind(run_uuid)
+        .execute(&s.db)
+        .await?;
+    crate::mcp::publish_proposal(&s, id, proposal).await?;
+    Ok(Json(json!({ "status": status, "runId": run_id })))
 }
 
 #[derive(Deserialize)]

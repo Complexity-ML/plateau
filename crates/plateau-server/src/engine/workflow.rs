@@ -45,6 +45,8 @@ pub struct Decision {
 pub struct FlowWorkflow {
     stop: Option<String>,
     decisions: BTreeMap<String, bool>,
+    /// Une séquence bornée s'est arrêtée sur incident pendant cette exécution.
+    incident: bool,
 }
 
 fn opts() -> ActivityOptions {
@@ -61,6 +63,7 @@ impl FlowWorkflow {
     #[run]
     pub async fn run(ctx: &mut WorkflowContext<Self>, input: RunInput) -> WorkflowResult<String> {
         let (status, message) = match execute(ctx, &input).await? {
+            Ok(msg) if ctx.state(|s| s.incident) => ("incident", msg),
             Ok(msg) => ("ok", msg),
             Err(Halt::Stopped(m)) => ("stopped", m),
             Err(Halt::Failed(m)) => ("error", m),
@@ -344,6 +347,9 @@ async fn bounded(
     // Le rapport de la séquence sort par les cartes de vérification vers la suite du flux.
     for v in verifies {
         outputs.insert((v.clone(), "out".to_string()), report_value.clone());
+    }
+    if incident.is_some() {
+        ctx.state_mut(|s| s.incident = true);
     }
     let status = if incident.is_some() { "incident" } else if halted.is_some() { "stopped" } else { "ok" };
     report(ctx, input, bounds_id, status, text.clone(), BTreeMap::new()).await?;

@@ -1,4 +1,6 @@
 # Tout Plateau en une commande :  docker compose up --build   puis  http://localhost:8080
+# Avec HTTPS (nécessaire pour le connecteur Claude / ChatGPT) : voir .env.example, puis
+#   docker compose --profile https up -d --build
 services:
   plateau:
     build: .
@@ -6,8 +8,11 @@ services:
       - "8080:8080"
     environment:
       DATABASE_URL: postgres://plateau:plateau@postgres:5432/plateau
-      # Utilisé par le moteur d'exécution (semaines 5 à 8 de la feuille de route).
       TEMPORAL_ADDRESS: temporal:7233
+      # URL publique : sert d'identifiant au serveur MCP et OAuth (https://… en production).
+      PLATEAU_PUBLIC_URL: ${PLATEAU_PUBLIC_URL:-http://localhost:8080}
+      # Si défini, créer un compte Plateau demande ce code d'invitation.
+      PLATEAU_INVITE_CODE: ${PLATEAU_INVITE_CODE:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -42,6 +47,21 @@ services:
       - "7233:7233"
       - "8233:8233"
 
+  # HTTPS automatique (Let's Encrypt) devant Plateau. Ports 80 et 443 ouverts requis.
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    command: ["caddy", "reverse-proxy", "--from", "${PLATEAU_DOMAIN:-localhost}", "--to", "plateau:8080"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddydata:/data
+    depends_on:
+      - plateau
+    restart: unless-stopped
+
 volumes:
+  caddydata:
   pgdata:
   temporaldata:

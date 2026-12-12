@@ -54,6 +54,8 @@ export const api = {
   stop: (id: string, zoneId?: string) => send<{ stopped: number }>(`/api/projects/${id}/stop`, "POST", { zoneId }),
   sandbox: (id: string) => fetch(`/api/projects/${id}/sandbox`).then((r) => json<SandboxSummary>(r)),
   resetSandbox: (id: string) => send<SandboxSummary>(`/api/projects/${id}/sandbox/reset`, "POST"),
+  decideProposal: (id: string, proposal: string, approved: boolean) =>
+    send<{ status: string; runId?: string }>(`/api/projects/${id}/proposals/${proposal}/decision`, "POST", { approved }),
   resetBounds: (id: string, card: string) => send<void>(`/api/projects/${id}/bounds/${card}/reset`, "POST"),
   cost: (id: string, runs: number) => fetch(`/api/projects/${id}/cost?runs=${runs}`).then((r) => json<CostEstimate>(r)),
 };

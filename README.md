@@ -20,6 +20,7 @@ Puis ouvrir **http://localhost:8080** et partir d'un des deux exemples :
 | Plateau    | http://localhost:8080   | Serveur Rust : API, synchro Yjs, front compilé      |
 | Postgres   | localhost:5432          | Projets et état des canevas                         |
 | Temporal   | localhost:7233 (UI 8233) | Moteur d'exécution durable des flux                 |
+| Caddy      | :80 et :443 (profil `https`) | HTTPS automatique, requis pour le connecteur MCP |
 
 Pour tester la collaboration, ouvrez le même projet dans deux navigateurs : curseurs, cartes et réglages se synchronisent en direct.
 
@@ -72,6 +73,26 @@ web/                TypeScript · React, React Flow, Yjs
 | POST    | `/api/projects/{id}/bounds/{carte}/reset` | Remettre une carte Bornes au palier 1 |
 | WS      | `/ws/{id}`                     | Synchro Yjs du canevas et des traces         |
 
+## Connecter Plateau à Claude ou ChatGPT (MCP)
+
+Plateau est aussi un **serveur MCP distant** (`/mcp`, transport Streamable HTTP, SDK Rust `rmcp`). On l'ajoute comme connecteur personnalisé dans Claude ou ChatGPT, puis on se connecte avec son **compte Plateau** (OAuth 2.1 : enregistrement dynamique du client, PKCE S256, jetons renouvelés). Aucune clé API de modèle : c'est l'abonnement Claude ou ChatGPT de l'utilisateur qui fait tourner le modèle.
+
+1. Mettre Plateau derrière HTTPS (obligatoire pour les connecteurs). Copier `.env.example` en `.env`, régler le domaine, puis `docker compose --profile https up -d --build`. Caddy obtient le certificat tout seul. Sans nom de domaine, `sslip.io` en donne un à partir de l'IP.
+2. Dans Claude : Paramètres → Connecteurs → Ajouter un connecteur personnalisé → URL `https://<domaine>/mcp`. Dans ChatGPT : mode développeur, puis créer un connecteur avec la même URL et l'authentification OAuth.
+3. Se connecter (ou créer un compte Plateau) sur la page qui s'ouvre et autoriser l'accès.
+
+| Outil | Rôle |
+|-------|------|
+| `list_projects`, `get_project` | Projets, zones, cartes, réglages, fils, déclencheurs |
+| `get_status` | Statut de chaque carte, erreurs, bornes, exécutions récentes, propositions en attente |
+| `get_costs`, `get_cloud_inventory` | Coûts estimés, inventaire cloud (simulé en bêta) |
+| `propose_run`, `get_proposal` | Proposer une exécution et suivre son sort |
+| `stop_runs` | Arrêter tout de suite les exécutions d'un projet ou d'une zone |
+
+**Garde-fous.** L'assistant ne lance rien lui-même : `propose_run` affiche la proposition en haut du canevas, et un humain clique sur « Approuver et exécuter » ou « Refuser ». Une fois lancé, le flux reste soumis à ses cartes Validation humaine et à l'automatisation bornée. Seul l'arrêt est immédiat.
+
+**Limites de la bêta.** Un compte Plateau voit tous les projets de l'instance (pas encore de projets par compte), et l'interface web elle-même n'a pas de connexion. `PLATEAU_INVITE_CODE` limite la création de comptes.
+
 ## Automatisation bornée (bêta)
 
 À activer par projet (case « Automatisation bornée » en haut du canevas). Elle ajoute quatre cartes :
@@ -89,7 +110,9 @@ Un incident arrête la suite et, selon le réglage, redescend d'un palier ou rep
 - [x] **Semaines 5 à 8, l'exécution (partie 1)** : workflows Temporal en Rust, statuts et paquets réels sur les fils, validations humaines, bouton d'arrêt, rejeu, automatisation bornée en bêta.
 - [ ] **Semaines 5 à 8, l'exécution (partie 2)** : cartes de code Python et TypeScript en bac à sable, agent LLM avec garde-fous et budget, vrais envois Email et Slack avec identifiants.
 - [ ] **Semaines 9 à 12, le déploiement** : plan OpenTofu piloté par le serveur Rust, écart de coût avant validation, propositions avec rejeu.
-- [ ] Connecteurs MCP avec `rmcp` : Plateau client MCP (outils = cartes) et serveur MCP en lecture.
+- [x] Plateau serveur MCP (`rmcp`) avec OAuth : connecteur Claude et ChatGPT, actions validées par un humain.
+- [ ] Plateau client MCP : les outils d'autres serveurs MCP deviennent des cartes, avec garde-fous.
+- [ ] Projets par compte, connexion à l'interface web.
 - [ ] Phase 2 : moteur de rendu du canevas en Rust/WebAssembly.
 
 Les prix du catalogue sont des estimations de départ, à recaler sur les grilles publiques des clouds.

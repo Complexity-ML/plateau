@@ -29,6 +29,17 @@ export type RunEntry = {
   payload?: unknown;
 };
 
+export type Proposal = {
+  id: string;
+  trigger: string;
+  payload: unknown;
+  reason: string;
+  proposedBy: string;
+  status: "pending" | "approved" | "refused";
+  runId?: string | null;
+  at: number;
+};
+
 export type Peer = { clientId: number; name: string; color: string; cursor?: { x: number; y: number } };
 
 const COLORS = ["#D9480F", "#0E7C86", "#6A3FC4", "#2457C5", "#0B7A5C", "#9A6406"];
@@ -52,6 +63,8 @@ export class CanvasDoc {
   live = this.doc.getMap<unknown>("live");
   /** Exécutions du projet, par identifiant. */
   runs = this.doc.getMap<RunEntry>("runs");
+  /** Exécutions proposées par un assistant (Claude, ChatGPT) via MCP, à valider ici. */
+  proposals = this.doc.getMap<Proposal>("proposals");
   provider: WebsocketProvider;
   user = localUser();
 

@@ -1,8 +1,10 @@
 //! Serveur Plateau : API HTTP (Axum), synchronisation Yjs du canevas, persistance Postgres.
 
 mod api;
+mod auth;
 mod db;
 mod engine;
+mod mcp;
 mod rooms;
 mod snapshot;
 
@@ -21,6 +23,7 @@ pub struct AppState {
     pub db: sqlx::PgPool,
     pub rooms: Arc<rooms::Rooms>,
     pub engine: Arc<engine::Engine>,
+    pub auth: Arc<auth::AuthConfig>,
 }
 
 #[tokio::main]
@@ -37,10 +40,19 @@ async fn main() -> anyhow::Result<()> {
     let rooms = Arc::new(rooms::Rooms::new(db.clone()));
     let engine = Arc::new(engine::Engine::default());
     engine.spawn(db.clone(), rooms.clone());
-    let state = AppState { db, rooms, engine };
+    let auth = Arc::new(auth::AuthConfig::from_env());
+    tracing::info!(url = %auth.mcp_url(), "serveur MCP (connecteur Claude / ChatGPT)");
+    let state = AppState { db, rooms, engine, auth };
+
+    // Serveur MCP : jeton OAuth obligatoire, sinon 401 qui pointe vers la découverte.
+    let mcp = Router::new()
+        .route_service("/mcp", mcp::service(state.clone()))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), auth::require_token));
 
     let mut app = Router::new()
         .merge(api::router())
+        .merge(auth::router())
+        .merge(mcp)
         .with_state(state)
         .layer(TraceLayer::new_for_http())
         .layer(CorsLayer::permissive());

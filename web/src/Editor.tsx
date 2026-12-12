@@ -90,6 +90,8 @@ function Canvas({
   const zones = useYMap(cd.zones);
   const live = useYRecord(cd.live);
   const runsLive = useYRecord(cd.runs);
+  const proposals = useYMap(cd.proposals);
+  const pending = useMemo(() => proposals.filter((p) => p.status === "pending").sort((a, b) => a.at - b.at), [proposals]);
   const peers = usePeers(cd);
   const connected = useConnected(cd);
   const rf = useReactFlow<AnyNode, TypedEdge>();
@@ -578,6 +580,25 @@ function Canvas({
           </ReactFlow>
           {cards.length === 0 && zones.length === 0 && (
             <div className="empty">Ajoutez une zone ou une carte depuis la palette de gauche.</div>
+          )}
+          {pending.length > 0 && (
+            <div className="proposals">
+              {pending.map((p) => (
+                <div key={p.id} className="proposal">
+                  <div className="proposal-head">
+                    <strong>{p.proposedBy}</strong> propose d'exécuter <strong>« {cd.cards.get(p.trigger)?.label ?? p.trigger} »</strong>
+                  </div>
+                  <div className="proposal-reason">{p.reason}</div>
+                  {!!p.payload && Object.keys(p.payload as object).length > 0 && <pre className="sample">{JSON.stringify(p.payload, null, 2)}</pre>}
+                  <div className="decide">
+                    <button className="primary" onClick={() => api.decideProposal(project.id, p.id, true).catch(fail)}>
+                      Approuver et exécuter
+                    </button>
+                    <button onClick={() => api.decideProposal(project.id, p.id, false).catch(fail)}>Refuser</button>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
           {toast && (
             <div className="toast">

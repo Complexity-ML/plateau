@@ -215,3 +215,9 @@ button.stop { background: #B4372E; color: #fff; border-color: #B4372E; }
 .sandbox td { padding: 3px 0; border-top: 1px solid var(--soft); }
 .sandbox td:nth-child(n+2) { text-align: right; font-family: var(--mono); }
 .inspector > button { margin-top: 8px; }
+
+/* ---------- Propositions d'un assistant (MCP) */
+.proposals { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 10; display: grid; gap: 8px; width: min(520px, 90%); }
+.proposal { background: #fff; border: 1.5px solid #6A3FC4; border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 20px rgba(22, 23, 27, 0.12); display: grid; gap: 6px; }
+.proposal-head { font-size: 13px; }
+.proposal-reason { font-size: 13px; color: var(--muted); }

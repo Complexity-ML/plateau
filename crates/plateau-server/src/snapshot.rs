@@ -26,3 +26,17 @@ pub fn canvas(doc: &Doc) -> Canvas {
     let zones: Vec<Zone> = read_map(&txn, &zones);
     Canvas { cards, wires, zones }
 }
+
+/// Contenu brut d'une map racine (`live`, `runs`, `proposals`) en JSON, clé → valeur.
+pub fn map_json(doc: &Doc, name: &str) -> serde_json::Map<String, serde_json::Value> {
+    let map = doc.get_or_insert_map(name);
+    let txn = doc.transact();
+    map.iter(&txn)
+        .filter_map(|(k, v)| {
+            let any: Any = v.to_json(&txn);
+            let mut s = String::new();
+            any.to_json(&mut s);
+            serde_json::from_str(&s).ok().map(|v| (k.to_string(), v))
+        })
+        .collect()
+}

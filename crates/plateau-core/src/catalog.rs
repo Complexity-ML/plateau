@@ -208,8 +208,9 @@ pub fn catalog() -> Vec<CardKind> {
             vec![field("duration", "Durée", ConfigFieldKind::Text, json!("10m"))],
             free, false),
         // ---- Automatisation bornée (bêta)
-        card("bounds", Automation, "Bornes", "Fait passer les éléments par paliers (1, puis 10, puis tous) qui s'élargissent avec les succès.", "lock",
-            vec![port("in", "Éléments", Table)], vec![port("out", "Palier", Table)],
+        card("bounds", Automation, "Bornes", "Fait passer les éléments par paliers (1, puis 10, puis tous) qui s'élargissent avec les succès. Une mission (événement) enchaîne les actions qui suivent sans validation une à une, et s'arrête au premier incident.", "lock",
+            vec![port("in", "Éléments", Table), port("mission", "Mission", Event)],
+            vec![port("out", "Palier", Table), port("suite", "Suite", Event)],
             vec![
                 field("review_mode","Contrôle après chaque lot",select(vec![
                     opt("auto","Moteur seul",None,None),

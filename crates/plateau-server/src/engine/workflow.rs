@@ -25,6 +25,8 @@ pub enum Role {
     Wait { secs: u64 },
     Bounds(BoundsPolicy),
     Verify,
+    /// Boucle : refait les cartes qui la suivent, tour après tour (max 0 = sans fin, jusqu'à l'arrêt).
+    Loop { max: u64, pause: u64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -171,6 +173,22 @@ fn stopped(ctx: &WorkflowContext<FlowWorkflow>) -> Option<String> {
     ctx.state(|s| s.stop.clone())
 }
 
+/// Une carte qui échoue est relancée : les cartes de service une fois par défaut (réglage « relances »).
+async fn run_with_retries(ctx: &WorkflowContext<FlowWorkflow>, input: &RunInput, c: plateau_core::CardInstance, value: Value) -> WorkflowResult<CardOutcome> {
+    let default = if c.kind.starts_with("source_") { 1 } else { 0 };
+    let retries = c.config.get("relances").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))).unwrap_or(default).min(5);
+    let mut outcome = run_card(ctx, input, c.clone(), value.clone()).await?;
+    for attempt in 1..=retries {
+        if outcome.ok || stopped(ctx).is_some() {
+            break;
+        }
+        report(ctx, input, &c.id, "running", format!("Échec ({}), nouvel essai {attempt}/{retries}", outcome.message), BTreeMap::new()).await?;
+        ctx.timer(Duration::from_secs(3)).await;
+        outcome = run_card(ctx, input, c.clone(), value.clone()).await?;
+    }
+    Ok(outcome)
+}
+
 async fn execute(ctx: &mut WorkflowContext<FlowWorkflow>, input: &RunInput) -> WorkflowResult<Result<String, Halt>> {
     let plan = &input.plan;
     let mut outputs: Outputs = BTreeMap::new();
@@ -188,67 +206,186 @@ async fn execute(ctx: &mut WorkflowContext<FlowWorkflow>, input: &RunInput) -> W
         // Une carte qu'aucun fil n'a atteinte (branche non prise) est sautée.
         let Some(value) = value else { continue };
         done.insert(step.id.clone());
-        let (resolved,value) = match super::dynamic::resolve(step,value,&input.payload,&outputs) {
-            Ok(pair)=>pair,
-            Err(e)=>{
-                report(ctx,input,&step.id,"error",&e,BTreeMap::new()).await?;
-                return Ok(Err(Halt::Failed(format!("{} : {e}",step.label))));
+        if let Some(Role::Loop { max, pause }) = input.roles.get(&step.id).cloned() {
+            match run_loop(ctx, input, step, value, max, pause, &mut outputs, &mut done).await? {
+                Ok(msg) => summary = msg,
+                Err(halt) => return Ok(Err(halt)),
             }
-        };
-
-        match input.roles.get(&step.id).cloned().unwrap_or(Role::Normal) {
-            Role::Human => {
-                report(ctx, input, &step.id, "waiting", resolved.config.get("notice").and_then(Value::as_str).unwrap_or("En attente de validation humaine"), BTreeMap::from([("preview".into(),value.clone())])).await?;
-                match wait_decision(ctx, &step.id).await? {
-                    None => return Ok(Err(Halt::Stopped(stopped(ctx).unwrap_or_default()))),
-                    Some(true) => {
-                        let o = BTreeMap::from([("approved".to_string(), value)]);
-                        report(ctx, input, &step.id, "ok", "Validé", o.clone()).await?;
-                        store(&mut outputs, &step.id, &o);
-                    }
-                    Some(false) => report(ctx, input, &step.id, "refused", "la branche s'arrête ici", BTreeMap::new()).await?,
-                }
-            }
-            Role::Approve => {
-                report(ctx, input, &step.id, "waiting", "Écriture vers le service : validez pour l'envoyer", BTreeMap::from([("preview".into(), value.clone())])).await?;
-                match wait_decision(ctx, &step.id).await? {
-                    None => return Ok(Err(Halt::Stopped(stopped(ctx).unwrap_or_default()))),
-                    Some(true) => {
-                        let outcome = run_card(ctx, input, resolved, value).await?;
-                        if !outcome.ok {
-                            return Ok(Err(Halt::Failed(format!("{} : {}", step.label, outcome.message))));
-                        }
-                        store(&mut outputs, &step.id, &outcome.outputs);
-                    }
-                    Some(false) => report(ctx, input, &step.id, "refused", "écriture refusée, la branche s'arrête ici", BTreeMap::new()).await?,
-                }
-            }
-            Role::Wait { secs } => {
-                let secs = resolved.config.get("duration").and_then(Value::as_str).map(super::parse_duration).unwrap_or(secs);
-                report(ctx, input, &step.id, "running", format!("Attente de {secs} s"), BTreeMap::new()).await?;
-                ctx.timer(Duration::from_secs(secs)).await;
-                let o = BTreeMap::from([("out".to_string(), value)]);
-                report(ctx, input, &step.id, "ok", "Attente terminée", o.clone()).await?;
-                store(&mut outputs, &step.id, &o);
-            }
-            Role::Bounds(policy) => {
-                let (segment, verifies) = plan.bounded_segment(&step.id, |c| matches!(input.roles.get(&c.id), Some(Role::Verify)));
-                done.extend(segment.iter().cloned());
-                match bounded(ctx, input, &step.id, &policy, &segment, &verifies, value, &mut outputs).await? {
-                    Ok(msg) => summary = msg,
-                    Err(halt) => return Ok(Err(halt)),
-                }
-            }
-            Role::Normal | Role::Verify => {
-                let outcome = run_card(ctx, input, resolved, value).await?;
-                if !outcome.ok {
-                    return Ok(Err(Halt::Failed(format!("{} : {}", step.label, outcome.message))));
-                }
-                store(&mut outputs, &step.id, &outcome.outputs);
-            }
+            continue;
+        }
+        if let Err(halt) = run_step(ctx, input, step, value, &mut outputs, &mut done, &mut summary).await? {
+            return Ok(Err(halt));
         }
     }
     Ok(Ok(summary))
+}
+
+/// Exécute une carte selon son rôle. Err(Halt) arrête le flux (ou le tour de boucle).
+async fn run_step(
+    ctx: &mut WorkflowContext<FlowWorkflow>,
+    input: &RunInput,
+    step: &plateau_core::CardInstance,
+    value: Value,
+    outputs: &mut Outputs,
+    done: &mut BTreeSet<String>,
+    summary: &mut String,
+) -> WorkflowResult<Result<(), Halt>> {
+    let plan = &input.plan;
+    let (resolved, value) = match super::dynamic::resolve(step, value, &input.payload, outputs) {
+        Ok(pair) => pair,
+        Err(e) => {
+            report(ctx, input, &step.id, "error", &e, BTreeMap::new()).await?;
+            return Ok(Err(Halt::Failed(format!("{} : {e}", step.label))));
+        }
+    };
+
+    match input.roles.get(&step.id).cloned().unwrap_or(Role::Normal) {
+        Role::Human => {
+            report(ctx, input, &step.id, "waiting", resolved.config.get("notice").and_then(Value::as_str).unwrap_or("En attente de validation humaine"), BTreeMap::from([("preview".into(),value.clone())])).await?;
+            match wait_decision(ctx, &step.id).await? {
+                None => return Ok(Err(Halt::Stopped(stopped(ctx).unwrap_or_default()))),
+                Some(true) => {
+                    let o = BTreeMap::from([("approved".to_string(), value)]);
+                    report(ctx, input, &step.id, "ok", "Validé", o.clone()).await?;
+                    store(outputs, &step.id, &o);
+                }
+                Some(false) => report(ctx, input, &step.id, "refused", "la branche s'arrête ici", BTreeMap::new()).await?,
+            }
+        }
+        Role::Approve => {
+            report(ctx, input, &step.id, "waiting", "Écriture vers le service : validez pour l'envoyer", BTreeMap::from([("preview".into(), value.clone())])).await?;
+            match wait_decision(ctx, &step.id).await? {
+                None => return Ok(Err(Halt::Stopped(stopped(ctx).unwrap_or_default()))),
+                Some(true) => {
+                    let outcome = run_with_retries(ctx, input, resolved, value).await?;
+                    if !outcome.ok {
+                        return Ok(Err(Halt::Failed(format!("{} : {}", step.label, outcome.message))));
+                    }
+                    store(outputs, &step.id, &outcome.outputs);
+                }
+                Some(false) => report(ctx, input, &step.id, "refused", "écriture refusée, la branche s'arrête ici", BTreeMap::new()).await?,
+            }
+        }
+        Role::Wait { secs } => {
+            let secs = resolved.config.get("duration").and_then(Value::as_str).map(super::parse_duration).unwrap_or(secs);
+            report(ctx, input, &step.id, "running", format!("Attente de {secs} s"), BTreeMap::new()).await?;
+            ctx.timer(Duration::from_secs(secs)).await;
+            let o = BTreeMap::from([("out".to_string(), value)]);
+            report(ctx, input, &step.id, "ok", "Attente terminée", o.clone()).await?;
+            store(outputs, &step.id, &o);
+        }
+        Role::Bounds(policy) => {
+            let (segment, verifies) = plan.bounded_segment(&step.id, |c| matches!(input.roles.get(&c.id), Some(Role::Verify)));
+            done.extend(segment.iter().cloned());
+            match bounded(ctx, input, &step.id, &policy, &segment, &verifies, value, outputs).await? {
+                Ok(msg) => *summary = msg,
+                Err(halt) => return Ok(Err(halt)),
+            }
+        }
+        Role::Loop { .. } => {
+            report(ctx, input, &step.id, "error", "Une boucle dans une boucle n'est pas prise en charge", BTreeMap::new()).await?;
+            return Ok(Err(Halt::Failed(format!("{} : boucle imbriquée", step.label))));
+        }
+        Role::Normal | Role::Verify => {
+            let outcome = run_with_retries(ctx, input, resolved, value).await?;
+            if !outcome.ok {
+                return Ok(Err(Halt::Failed(format!("{} : {}", step.label, outcome.message))));
+            }
+            store(outputs, &step.id, &outcome.outputs);
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// Les cartes atteignables depuis `from` en suivant les fils, dans l'ordre du plan.
+fn downstream(plan: &Plan, from: &str) -> Vec<String> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut todo = vec![from.to_string()];
+    while let Some(card) = todo.pop() {
+        for w in plan.outgoing(&card) {
+            if seen.insert(w.target.clone()) {
+                todo.push(w.target.clone());
+            }
+        }
+    }
+    seen.remove(from);
+    plan.steps.iter().filter(|c| seen.contains(&c.id)).map(|c| c.id.clone()).collect()
+}
+
+/// Tours au plus par exécution (l'historique d'une exécution reste raisonnable) ; relancez pour continuer.
+const LOOP_CAP: u64 = 200;
+
+/// Boucle : refait la suite tour après tour. Un tour raté est noté et la boucle continue ;
+/// trois tours ratés d'affilée l'arrêtent. Le bouton Arrêter l'interrompt entre deux cartes.
+#[allow(clippy::too_many_arguments)]
+async fn run_loop(
+    ctx: &mut WorkflowContext<FlowWorkflow>,
+    input: &RunInput,
+    card: &plateau_core::CardInstance,
+    value: Value,
+    max: u64,
+    pause: u64,
+    outputs: &mut Outputs,
+    done: &mut BTreeSet<String>,
+) -> WorkflowResult<Result<String, Halt>> {
+    let plan = &input.plan;
+    let body = downstream(plan, &card.id);
+    done.extend(body.iter().cloned());
+    let limit = if max == 0 { LOOP_CAP } else { max.min(LOOP_CAP) };
+    let (mut ok_tours, mut failed_row, mut last) = (0u64, 0u32, Value::Null);
+    for tour in 1..=limit {
+        if let Some(r) = stopped(ctx) {
+            report(ctx, input, &card.id, "stopped", format!("Arrêtée après {} tour(s)", tour - 1), BTreeMap::new()).await?;
+            return Ok(Err(Halt::Stopped(r)));
+        }
+        for id in &body {
+            outputs.retain(|(c, _), _| c != id);
+        }
+        let o = BTreeMap::from([("tour".to_string(), json!({ "tour": tour, "entree": value, "precedent": last }))]);
+        store(outputs, &card.id, &o);
+        report(ctx, input, &card.id, "running", format!("Tour {tour}{}", if max == 0 { String::new() } else { format!("/{limit}") }), o).await?;
+        let mut halt = None;
+        let mut inner_done = BTreeSet::new();
+        let mut summary = String::new();
+        for id in &body {
+            if inner_done.contains(id) {
+                continue;
+            }
+            let Some(step) = plan.card(id) else { continue };
+            let Some(v) = input_of(plan, outputs, id) else { continue };
+            inner_done.insert(id.clone());
+            if let Err(h) = run_step(ctx, input, step, v, outputs, &mut inner_done, &mut summary).await? {
+                halt = Some(h);
+                break;
+            }
+        }
+        match halt {
+            Some(Halt::Stopped(r)) => return Ok(Err(Halt::Stopped(r))),
+            Some(Halt::Failed(msg)) => {
+                failed_row += 1;
+                if failed_row >= 3 {
+                    let text = format!("Trois tours ratés d'affilée, boucle arrêtée : {msg}");
+                    report(ctx, input, &card.id, "error", &text, BTreeMap::new()).await?;
+                    return Ok(Err(Halt::Failed(text)));
+                }
+                report(ctx, input, &card.id, "running", format!("Tour {tour} raté ({msg}), la boucle continue"), BTreeMap::new()).await?;
+            }
+            None => {
+                failed_row = 0;
+                ok_tours += 1;
+                // Ce que le tour a produit en dernier sert au tour suivant (« precedent »).
+                if let Some(v) = body.iter().rev().find_map(|id| outputs.iter().find(|((c, _), _)| c == id).map(|(_, v)| v.clone())) {
+                    last = v;
+                }
+            }
+        }
+        if tour < limit {
+            ctx.timer(Duration::from_secs(pause)).await;
+        }
+    }
+    let text = format!("Boucle terminée : {ok_tours}/{limit} tour(s) réussis");
+    report(ctx, input, &card.id, "ok", &text, BTreeMap::new()).await?;
+    Ok(Ok(text))
 }
 
 /// Automatisation bornée : les éléments passent par paliers, chaque séquence est vérifiée,

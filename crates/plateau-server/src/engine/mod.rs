@@ -8,7 +8,7 @@ pub mod live;
 pub mod workflow;
 mod zones;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -121,13 +121,19 @@ impl Engine {
 }
 
 /// Rôle de chaque carte du plan, à partir de son type et de ses réglages.
-pub fn roles(plan: &Plan) -> BTreeMap<String, Role> {
+/// Les écritures vers un service de confiance (`trusted`) partent sans validation.
+pub fn roles(plan: &Plan, trusted: &BTreeSet<String>) -> BTreeMap<String, Role> {
     plan.steps
         .iter()
         .map(|c| {
             let role = match c.kind.as_str() {
                 "human_approval" => Role::Human,
+                "source_write" if c.config.get("environmentId").and_then(Value::as_str).is_some_and(|e| trusted.contains(e)) => Role::Normal,
                 "source_write" => Role::Approve,
+                "loop" => Role::Loop {
+                    max: c.config.get("tours").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))).unwrap_or(0),
+                    pause: parse_duration(c.config.get("pause").and_then(Value::as_str).unwrap_or("2s")),
+                },
                 "wait" => Role::Wait { secs: parse_duration(c.config.get("duration").and_then(Value::as_str).unwrap_or("10s")) },
                 "bounds" => Role::Bounds(BoundsPolicy::from_config(&c.config)),
                 "verify" => Role::Verify,

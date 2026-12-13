@@ -22,6 +22,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/services", post(connect))
         .route("/api/services/{id}/refresh", post(refresh))
+        .route("/api/services/{id}/trust", axum::routing::put(set_trust))
         .route("/api/services/{id}/infra", axum::routing::get(infra_code).put(set_infra_code))
 }
 
@@ -148,6 +149,31 @@ async fn connect(
     Ok(Json(
         json!({"id": id, "total": data.as_array().map_or(0, Vec::len), "auth": source.auth}),
     ))
+}
+
+#[derive(Deserialize)]
+struct Trust {
+    trusted: bool,
+}
+
+/// « Faire confiance à ce service » : ses écritures partent sans validation (réservé à son propriétaire).
+async fn set_trust(
+    Extension(me): Extension<Account>,
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Trust>,
+) -> ApiResult<Json<Value>> {
+    let done = sqlx::query("UPDATE environments e SET trusted=$3 WHERE id=$1 AND owns_environment(e,$2)")
+        .bind(id)
+        .bind(me.id)
+        .bind(body.trusted)
+        .execute(&s.db)
+        .await?
+        .rows_affected();
+    if done == 0 {
+        return Err(ApiError(StatusCode::NOT_FOUND, "Service introuvable".into()));
+    }
+    Ok(Json(json!({"trusted": body.trusted})))
 }
 
 async fn refresh(

@@ -34,6 +34,7 @@ pub fn builtins(beta: bool) -> Vec<&'static str> {
         "map_fields",
         "condition",
         "wait",
+        "loop",
         "human_approval",
     ];
     if beta {

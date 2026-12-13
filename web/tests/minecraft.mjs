@@ -32,7 +32,7 @@ try{
   const res=await post("/services",{name:"Minecraft",kind:"mcp",url:"http://127.0.0.1:38098/mcp",token:key});
   assert.equal(res.status,200,await res.clone().text());
   const svc=await res.json();
-  assert.equal(svc.total,17,"17 outils sans serveur Minecraft (actions, souris, touches ; pas de commandes)");
+  assert.equal(svc.total,19,"19 outils sans serveur Minecraft (actions, souris, touches ; pas de commandes)");
 
   const {id}=await (await post("/projects",{name:"Test Minecraft"})).json();
   assert.ok((await post(`/projects/${id}/environments/${svc.id}`,{},"PUT")).ok);
@@ -40,7 +40,7 @@ try{
   const ops=palette.sources[0].cards;
   const by=(l)=>ops.find(c=>c.label===l);
   assert.deepEqual(ops.map(c=>c.label).sort(),["Aller à","Aller à droite","Aller à gauche","Avancer","Clic droit","Clic gauche","Fabriquer",
-    "Miner","Objet en main","Observer","Parler","Reculer","Regarder","S'accroupir","Sauter","Sprinter","Stop"]);
+    "Miner","Objet en main","Observer","Obtenir","Parler","Pilote (un tour)","Reculer","Regarder","S'accroupir","Sauter","Sprinter","Stop"]);
   assert.equal(by("Avancer").kind,"source_write");
   assert.equal(by("Observer").kind,"source_action");
   assert.equal(by("Stop").kind,"source_action");
@@ -62,7 +62,26 @@ try{
   const card=JSON.stringify(live.get("card:o"));
   assert.equal(runs.get(run.runId).status,"error");
   assert.ok(card.includes("injoignable"),"le message du bot remonte : "+card);
-  console.log("OK · Minecraft en MCP (17 cartes : actions, souris, touches ; erreur du bot visible)");
+
+  // Confiance + Boucle : l'écriture part sans validation, un tour raté n'arrête pas la boucle.
+  assert.ok((await post(`/services/${svc.id}/trust`,{trusted:true},"PUT")).ok);
+  const listed=await (await session.request(base+"/environments")).json();
+  assert.equal(listed.find(s=>s.id===svc.id).trusted,true);
+  doc.transact(()=>{
+    cards.set("b",{id:"b",kind:"loop",label:"Boucle",x:200,y:200,config:{tours:"2",pause:"1s"}});
+    cards.set("p",{id:"p",kind:"source_write",label:"Aller à",x:400,y:200,config:{...by("Aller à").config,relances:"1"}});
+    wires.delete("to");
+    wires.set("tb",{id:"tb",source:"t",sourcePort:"out",target:"b",targetPort:"in"});
+    wires.set("bp",{id:"bp",source:"b",sourcePort:"tour",target:"p",targetPort:"in"});
+  });
+  await sleep(300);
+  const loop=await (await post(`/projects/${id}/runs`,{trigger:"t",payload:{x:1,y:64,z:1}})).json();
+  assert.ok(loop.runId,JSON.stringify(loop));
+  await wait(()=>["ok","error"].includes(runs.get(loop.runId)?.status));
+  assert.equal(live.get("card:p").status,"error","l'écriture est partie sans attendre de validation");
+  assert.match(live.get("card:b").message,/Boucle terminée : 0\/2/);
+  console.log("OK · confiance + Boucle (écriture sans validation, la boucle continue après des tours ratés)");
+  console.log("OK · Minecraft en MCP (19 cartes : actions, souris, touches ; erreur du bot visible)");
   process.exitCode=0;
 }finally{
   provider?.destroy();

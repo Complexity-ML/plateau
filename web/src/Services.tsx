@@ -16,11 +16,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 type Source = {
-  id:string; name:string; kind:string; owned:boolean; managed:boolean; total:number; url:string|null; hasKey:boolean; auth?:{mode:string;name:string}|null;
+  id:string; name:string; kind:string; owned:boolean; managed:boolean; total:number; url:string|null; hasKey:boolean; trusted?:boolean; auth?:{mode:string;name:string}|null;
   syncedAt:string|null; revision:number; error:string|null; projects:string[];
 };
 type Item = { id:string; name:string; kind:string; description?:string; state?:string; fields?:string[]; related?:string[]; access?:string };
@@ -508,6 +509,11 @@ export function Services({user,projectId,onLogout}:{user:User;projectId?:string;
     if(!current)return;
     try{await request("projects/"+id+"/environments/"+current.id,checked?"PUT":"DELETE");reload();}catch(e){setError(String(e));}
   }
+  async function trust(on:boolean){
+    if(!current)return;
+    try{await request("services/"+current.id+"/trust","PUT",{trusted:on});toast.success(on?"Ses actions partent sans validation":"Ses actions demandent de nouveau une validation");reload();}
+    catch(e){toast.error(e instanceof Error?e.message:String(e));}
+  }
   async function resync(){
     if(!current)return;
     try{await request("services/"+current.id+"/refresh","POST");toast.success("Opérations mises à jour");reload();}
@@ -565,6 +571,13 @@ export function Services({user,projectId,onLogout}:{user:User;projectId?:string;
           <CardContent className="grid gap-4">
             {current.error && <Alert><AlertDescription>{current.error} Les données affichées peuvent être anciennes.</AlertDescription></Alert>}
             {current.kind==="cloud" && current.owned && <InfraCode id={current.id} saved={reload}/>}
+            {(current.url||current.managed) && <Label className="items-start gap-3 rounded-lg border p-3 font-normal">
+              <Switch className="mt-0.5" disabled={!current.owned} checked={!!current.trusted} onCheckedChange={trust}/>
+              <span className="grid gap-1">
+                <span className="font-medium">Faire confiance à ce service</span>
+                <span className="text-sm text-muted-foreground">Ses cartes d’action partent sans validation, pour que les flux et les boucles tournent seuls. Chaque action reste visible dans les exécutions du projet. Le bouton Arrêter d’un projet coupe tout.</span>
+              </span>
+            </Label>}
             <Collapsible defaultOpen={!!projectId||!current.projects.length} className="rounded-lg border p-3">
               <CollapsibleTrigger className="text-sm font-medium">Projets qui utilisent ce service · {current.projects.length}</CollapsibleTrigger>
               <CollapsibleContent className="grid gap-2 pt-3">

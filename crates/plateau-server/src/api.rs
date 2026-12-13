@@ -233,7 +233,13 @@ pub(crate) async fn launch(s: &AppState, id: Uuid, trigger: &str, payload: serde
     let workflow_id = format!("plateau-{run_id}");
     db::insert_run(&s.db, run_uuid, id, &workflow_id, trigger, zone.as_deref(), &zones).await?;
     engine::live::write(&s.rooms, id, vec![("runs", run_id.clone(), engine::run_entry(trigger, zone.as_deref(), &zones, &workflow_id, &payload))]).await?;
-    let roles = engine::roles(&plan);
+    let trusted: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT e.id FROM environments e JOIN project_environments p ON p.environment_id=e.id WHERE p.project_id=$1 AND e.trusted",
+    )
+    .bind(id)
+    .fetch_all(&s.db)
+    .await?;
+    let roles = engine::roles(&plan, &trusted.iter().map(Uuid::to_string).collect());
     let input = engine::workflow::RunInput { project: id, run_id: run_id.clone(), plan, payload, roles };
     if let Err(e) = s.engine.start(input).await {
         tracing::error!(error = %e, "démarrage du workflow");

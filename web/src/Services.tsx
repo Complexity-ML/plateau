@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Icon, operationIcon } from "./icons";
+import { Logo } from "./logos";
 import { ArrowLeftIcon, PlusIcon, UploadIcon, FileSpreadsheetIcon, BracesIcon, PlugIcon, RefreshCwIcon, KeyRoundIcon } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Project, type User } from "./api";
@@ -142,22 +143,65 @@ const AUTH_HELP:Record<string,string>={
 const RETURN=new URLSearchParams(location.search);
 
 type App={id:string;label:string;ready:boolean;callback:string};
-/** Connexion en un clic : Slack, GitHub, Gmail, Notion, avec les applications OAuth du serveur. */
-function OneClick() {
-  const [apps,setApps]=useState<App[]>();
+/** Ce que l’utilisateur a choisi : un type de service (et un fournisseur cloud). */
+export type Pick={kind:string;provider?:string;title:string};
+type Tile={id:string;title:string;text:string;pick?:Pick;app?:string};
+const GROUPS:{title:string;tiles:Tile[]}[]=[
+  {title:"Bases de données",tiles:[
+    {id:"postgres",title:"PostgreSQL",text:"Lire, ajouter, modifier les lignes de vos tables",pick:{kind:"postgres",title:"PostgreSQL"}},
+    {id:"mysql",title:"MySQL",text:"Lire, ajouter, modifier les lignes de vos tables",pick:{kind:"mysql",title:"MySQL"}},
+    {id:"mariadb",title:"MariaDB",text:"Lire, ajouter, modifier les lignes de vos tables",pick:{kind:"mysql",title:"MariaDB"}},
+  ]},
+  {title:"Emails et fichiers",tiles:[
+    {id:"smtp",title:"Envoi d’emails",text:"Le serveur d’envoi de votre messagerie",pick:{kind:"smtp",title:"Envoi d’emails"}},
+    {id:"s3",title:"Stockage de fichiers",text:"Compatible S3 : OVHcloud, Scaleway, AWS…",pick:{kind:"s3",title:"Stockage de fichiers"}},
+  ]},
+  {title:"Infra cloud",tiles:[
+    {id:"ovh",title:"OVHcloud",text:"Créer et supprimer des ressources, après validation",pick:{kind:"cloud",provider:"ovh",title:"OVHcloud"}},
+    {id:"aws",title:"AWS",text:"Créer et supprimer des ressources, après validation",pick:{kind:"cloud",provider:"aws",title:"AWS"}},
+    {id:"scaleway",title:"Scaleway",text:"Créer et supprimer des ressources, après validation",pick:{kind:"cloud",provider:"scaleway",title:"Scaleway"}},
+  ]},
+  {title:"Applications en un clic",tiles:[
+    {id:"slack",title:"Slack",text:"Envoyer et lire des messages",app:"slack"},
+    {id:"github",title:"GitHub",text:"Dépôts et tickets",app:"github"},
+    {id:"google",title:"Gmail",text:"Chercher, lire et envoyer des emails",app:"google"},
+    {id:"notion",title:"Notion",text:"Chercher, lire et remplir vos bases",app:"notion"},
+  ]},
+  {title:"Autres",tiles:[
+    {id:"openapi",title:"Application en ligne",text:"Avec son adresse et sa clé (description OpenAPI)",pick:{kind:"openapi",title:"Application en ligne"}},
+    {id:"mcp",title:"Serveur MCP",text:"Ses outils deviennent des cartes",pick:{kind:"mcp",title:"Serveur MCP"}},
+  ]},
+];
+
+/** Une tuile par type de service : un clic ouvre son formulaire, ou la connexion en un clic. */
+function ServiceTiles({onPick}:{onPick:(p:Pick)=>void}) {
+  const [apps,setApps]=useState<App[]>([]);
   useEffect(()=>{request<App[]>("apps").then(setApps).catch(()=>setApps([]));},[]);
-  if(!apps?.length) return null;
-  const missing=apps.filter(a=>!a.ready);
-  return <Field>
-    <FieldLabel>Connexion en un clic</FieldLabel>
-    <div className="flex flex-wrap gap-2">
-      {apps.map(a=>a.ready
-        ? <Button key={a.id} variant="outline" asChild><a href={"/api/apps/"+a.id+"/start"}><PlugIcon/>{a.label}</a></Button>
-        : <Button key={a.id} variant="outline" disabled><PlugIcon/>{a.label}</Button>)}
-    </div>
-    <FieldDescription>Vous acceptez chez le fournisseur, puis le service apparaît ici avec ses cartes. Les envois et créations attendent une validation.
-      {!!missing.length && <> Pas encore activé sur ce serveur : {missing.map(a=>a.label).join(", ")}.</>}</FieldDescription>
-  </Field>;
+  const tileClass="flex h-full items-start gap-3 rounded-xl border bg-card p-4 text-left transition-colors";
+  const body=(t:Tile,note?:string)=><>
+    <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-background"><Logo id={t.id}/></span>
+    <span className="grid gap-0.5">
+      <span className="font-medium">{t.title}</span>
+      <span className="text-xs text-muted-foreground">{t.text}</span>
+      {note && <span className="text-xs text-amber-700 dark:text-amber-300">{note}</span>}
+    </span>
+  </>;
+  return <div className="grid gap-6">
+    {GROUPS.map(g=><section key={g.title} className="grid gap-2">
+      <h2 className="text-sm font-medium text-muted-foreground">{g.title}</h2>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {g.tiles.map(t=>{
+          if(t.app){
+            const ready=apps.find(a=>a.id===t.app)?.ready;
+            return ready
+              ? <a key={t.id} href={"/api/apps/"+t.app+"/start"} className={cn(tileClass,"hover:bg-accent")}>{body(t)}</a>
+              : <div key={t.id} aria-disabled className={cn(tileClass,"opacity-60")}>{body(t,"À activer sur le serveur")}</div>;
+          }
+          return <button key={t.id} type="button" onClick={()=>onPick(t.pick!)} className={cn(tileClass,"hover:bg-accent")}>{body(t)}</button>;
+        })}
+      </div>
+    </section>)}
+  </div>;
 }
 
 /** Infra cloud : clés de chaque fournisseur et exemple de départ (modifiable). */
@@ -220,13 +264,13 @@ function InfraCode({id,saved}:{id:string;saved:()=>void}) {
   </Collapsible>;
 }
 
-function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
-  const [kind,setKind]=useState("postgres");
+function ConnectForm({pick,close,saved}:{pick:Pick;close:()=>void;saved:(id:string)=>void}) {
+  const kind=pick.kind;
   const [name,setName]=useState("");
   const [url,setUrl]=useState("");
   const [token,setToken]=useState("");
   const [db,setDb]=useState({host:"",port:"",database:"",user:""});
-  const [authMode,setAuthMode]=useState("auto");
+  const [authMode,setAuthMode]=useState(pick.kind==="mcp"?"bearer":"auto");
   const [authName,setAuthName]=useState("");
   const [login,setLogin]=useState("");
   const [error,setError]=useState("");
@@ -234,7 +278,8 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
   const isDb=kind==="postgres"||kind==="mysql";
   const [mail,setMail]=useState({host:"",port:"",user:"",from:"",tls:"starttls"});
   const [store,setStore]=useState({endpoint:"",bucket:"",region:"",key:""});
-  const [cloud,setCloud]=useState({provider:"ovh",region:"",code:CLOUDS.ovh.example,keys:{} as Record<string,string>});
+  const provider=pick.provider??"ovh";
+  const [cloud,setCloud]=useState({provider,region:"",code:CLOUDS[provider].example,keys:{} as Record<string,string>});
   const cloudInfo=CLOUDS[cloud.provider];
   const ready=name.trim()&&(
     kind==="smtp"?mail.host.trim()&&mail.from.trim():
@@ -260,27 +305,11 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
   return <Card>
     <form onSubmit={e=>{e.preventDefault();void save();}}>
       <CardHeader>
-        <CardTitle>Connecter un service</CardTitle>
+        <CardTitle className="flex items-center gap-2"><Logo id={pick.provider??(pick.title==="MariaDB"?"mariadb":pick.kind)}/>{pick.title}</CardTitle>
         <CardDescription>Plateau lit la liste des opérations du service. Ensuite, chaque opération devient une carte utilisable dans vos projets : les lectures s’exécutent directement, les écritures attendent une validation (ou passent par l’automatisation bornée).</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>
-          <OneClick/>
-          <Field>
-            <FieldLabel>Type</FieldLabel>
-            <Select value={kind} onValueChange={k=>{setKind(k);if(k==="mcp"&&authMode==="auto")setAuthMode("bearer");}}>
-              <SelectTrigger className="w-full" aria-label="Type de service"><SelectValue/></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="postgres">Base de données PostgreSQL</SelectItem>
-                <SelectItem value="mysql">Base de données MySQL ou MariaDB</SelectItem>
-                <SelectItem value="smtp">Envoi d’emails (serveur SMTP)</SelectItem>
-                <SelectItem value="s3">Stockage de fichiers (compatible S3 : OVH, Scaleway, AWS…)</SelectItem>
-                <SelectItem value="cloud">Infra cloud (OVHcloud, AWS, Scaleway)</SelectItem>
-                <SelectItem value="openapi">Application en ligne (document OpenAPI 3 en JSON)</SelectItem>
-                <SelectItem value="mcp">Serveur MCP (HTTP)</SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
           <Field>
             <FieldLabel htmlFor="svc-name">Nom</FieldLabel>
             <Input id="svc-name" value={name} onChange={e=>setName(e.target.value)} maxLength={120} required placeholder="Ex. Boutique, CRM, Stocks" />
@@ -320,14 +349,7 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
             <FieldDescription>Chiffré sur le serveur. Donne la carte « Envoyer un email », qui attend une validation avant chaque envoi.</FieldDescription>
           </Field>
           </> : kind==="cloud" ? <>
-          <div className="grid grid-cols-2 gap-3">
-            <Field>
-              <FieldLabel>Fournisseur</FieldLabel>
-              <Select value={cloud.provider} onValueChange={p=>setCloud({provider:p,region:"",keys:{},code:Object.values(CLOUDS).some(c=>c.example===cloud.code)?CLOUDS[p].example:cloud.code})}>
-                <SelectTrigger className="w-full" aria-label="Fournisseur"><SelectValue/></SelectTrigger>
-                <SelectContent>{Object.entries(CLOUDS).map(([k,c])=><SelectItem key={k} value={k}>{c.label}</SelectItem>)}</SelectContent>
-              </Select>
-            </Field>
+          <div className="grid gap-3">
             <Field>
               <FieldLabel htmlFor="svc-cloud-region">Région</FieldLabel>
               <Input id="svc-cloud-region" value={cloud.region} onChange={e=>setCloud({...cloud,region:e.target.value})} placeholder={cloudInfo.region} />
@@ -431,7 +453,7 @@ function ConnectForm({close,saved}:{close:()=>void;saved:(id:string)=>void}) {
         </FieldGroup>
       </CardContent>
       <CardFooter className="mt-6 justify-end gap-2">
-        <Button type="button" variant="outline" onClick={close}>Annuler</Button>
+        <Button type="button" variant="outline" onClick={close}>Retour aux services</Button>
         <Button disabled={busy||!ready}><PlugIcon/>{busy?"Connexion…":"Connecter"}</Button>
       </CardFooter>
     </form>
@@ -443,6 +465,7 @@ const ALL="__all__";
 export function Services({user,projectId,onLogout}:{user:User;projectId?:string;onLogout:()=>void}) {
   const [local,setLocal]=useState(false);
   const [connecting,setConnecting]=useState(false);
+  const [pick,setPick]=useState<Pick|null>(null);
   const [sources,setSources]=useState<Source[]>();
   const [projects,setProjects]=useState<Project[]>([]);
   const [selected,setSelected]=useState("");
@@ -494,7 +517,8 @@ export function Services({user,projectId,onLogout}:{user:User;projectId?:string;
   }
   const visible=items.filter(i=>(!type||i.kind===type)&&JSON.stringify(i).toLowerCase().includes(query.trim().toLowerCase()));
   const byId=new Map(items.map(item=>[item.id,item]));
-  const openConnect=()=>{setEdit(undefined);setConnecting(true);};
+  const openConnect=()=>{setEdit(undefined);setPick(null);setConnecting(true);};
+  const choose=(p:Pick)=>{setEdit(undefined);setPick(p);setConnecting(true);};
   const openImport=(file:boolean)=>{setConnecting(false);setLocal(file);setEdit(null);};
   return <AppShell user={user} section="services" title="Services" onLogout={onLogout} actions={<>
     {projectId && <Button variant="ghost" asChild><a href={"#/p/"+projectId}><ArrowLeftIcon/>{project?.name??"Retour au projet"}</a></Button>}
@@ -522,15 +546,11 @@ export function Services({user,projectId,onLogout}:{user:User;projectId?:string;
         </CardContent>
       </Card>}
       <div className="min-w-0">
-        {connecting ? <ConnectForm close={()=>setConnecting(false)} saved={id=>{setSelected(id);setConnecting(false);reload();}}/> :
+        {connecting && pick ? <ConnectForm key={pick.title} pick={pick} close={()=>setPick(null)} saved={id=>{setSelected(id);setConnecting(false);setPick(null);reload();}}/> :
         edit!==undefined ? <ImportForm local={local&&!edit} key={edit?.id??(local?"file":"api")} source={edit??undefined} close={()=>setEdit(undefined)} saved={id=>{setSelected(id);setEdit(undefined);reload();}}/> :
-        !sources ? <Skeleton className="h-64"/> : !current ? <div className="grid gap-4 lg:grid-cols-3">
-          <Card className="lg:col-span-1"><CardHeader><PlugIcon/><CardTitle>Connecter un service</CardTitle><CardDescription>Une API web (OpenAPI) ou un serveur MCP, avec sa clé si besoin. Ses opérations deviennent des blocs du canevas.</CardDescription></CardHeader>
-          <CardFooter className="mt-auto"><Button onClick={openConnect}><PlusIcon/> Connecter</Button></CardFooter></Card>
-          <Card><CardHeader><BracesIcon/><CardTitle>Importer une description</CardTitle><CardDescription>Un document OpenAPI ou un manifeste JSON, sans connexion, pour préparer un flux avant d’avoir l’accès.</CardDescription></CardHeader>
-          <CardFooter className="mt-auto"><Button variant="outline" onClick={()=>openImport(false)}>Importer</Button></CardFooter></Card>
-          <Card><CardHeader><FileSpreadsheetIcon/><CardTitle>Champs d’un fichier</CardTitle><CardDescription>Les colonnes d’un CSV ou les clés d’un JSON, pour transformer les données reçues. Le contenu reste sur votre appareil.</CardDescription></CardHeader>
-          <CardFooter className="mt-auto"><Button variant="outline" onClick={()=>openImport(true)}>Choisir un fichier</Button></CardFooter></Card>
+        !sources ? <Skeleton className="h-64"/> : connecting || !current ? <div className="grid gap-6">
+          <ServiceTiles onPick={choose}/>
+          <p className="text-sm text-muted-foreground">Sans connexion : <button type="button" className="underline" onClick={()=>openImport(false)}>importer une description</button> ou <button type="button" className="underline" onClick={()=>openImport(true)}>les champs d’un fichier local</button>, pour préparer un projet avant d’avoir l’accès.</p>
         </div> : <Card>
           <CardHeader>
             <CardTitle>{current.name}</CardTitle>

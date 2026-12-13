@@ -104,11 +104,12 @@ services:
       - minecraftdata:/data
     restart: unless-stopped
 
+  # Le serveur MCP Minecraft vit dans son propre dépôt : github.com/Complexity-ML/minecraft-mcp
   minecraft-connector:
-    build: ./connectors/minecraft
+    build: https://github.com/Complexity-ML/minecraft-mcp.git#main
     profiles: ["minecraft"]
     environment:
-      PLATEAU_MINECRAFT_TOKEN: ${PLATEAU_MINECRAFT_TOKEN:-}
+      MINECRAFT_MCP_KEY: ${PLATEAU_MINECRAFT_TOKEN:-}
       MINECRAFT_VERSION: "26.2"
       MINECRAFT_HOST: minecraft
       MINECRAFT_BOT: ${MINECRAFT_BOT:-PlateauBot}

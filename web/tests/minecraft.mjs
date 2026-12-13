@@ -1,6 +1,7 @@
 // Connecteur Minecraft branché comme un serveur MCP quelconque : ses outils deviennent des cartes
 // (titres lisibles, Observer en lecture, Aller à en écriture) et l'erreur du bot remonte sur la carte.
-// Sans serveur Minecraft ici : le bot vise un port fermé. Exécuter depuis la racine.
+// Sans serveur Minecraft ici : le bot vise un port fermé. Exécuter depuis la racine, avec le dépôt
+// github.com/Complexity-ML/minecraft-mcp cloné à côté (ou MINECRAFT_MCP_DIR) et ses dépendances installées.
 import {spawn} from "node:child_process";
 import assert from "node:assert/strict";
 import {setTimeout as sleep} from "node:timers/promises";
@@ -16,8 +17,8 @@ async function wait(check){
 }
 let server,connector,provider;
 try{
-  connector=spawn("node",["connectors/minecraft/server.mjs"],{stdio:"inherit",env:{...process.env,PORT:"38098",
-    PLATEAU_MINECRAFT_TOKEN:key,MINECRAFT_HOST:"127.0.0.1",MINECRAFT_PORT:"38099"}});
+  connector=spawn("node",[(process.env.MINECRAFT_MCP_DIR??"../minecraft-mcp")+"/server.mjs"],{stdio:"inherit",env:{...process.env,PORT:"38098",
+    MINECRAFT_MCP_KEY:key,MINECRAFT_HOST:"127.0.0.1",MINECRAFT_PORT:"38099"}});
   server=spawn("target/debug/plateau-server",[],{stdio:"inherit",env:{...process.env,PLATEAU_ADDR:addr,
     TEMPORAL_ADDRESS:process.env.TEMPORAL_ADDRESS??"127.0.0.1:37233",
     DATABASE_URL:process.env.DATABASE_URL??"postgres://plateau:plateau@127.0.0.1:35432/plateau",

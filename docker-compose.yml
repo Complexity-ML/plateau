@@ -99,8 +99,8 @@ services:
       MOTD: Plateau
       # Joueurs autorisés (noms séparés par des virgules, bot compris). Vide = ouvert à tous.
       WHITELIST: ${MINECRAFT_WHITELIST:-}
-      # Opérateurs : le bot l'est, pour que les cartes « /commande » couvrent tout le jeu.
-      OPS: ${MINECRAFT_OPS:-PlateauBot}
+      # Opérateurs : le bot, pour que les cartes « /commande » couvrent tout le jeu (UUID hors ligne, voir .env.example).
+      OPS: ${MINECRAFT_OPS:-}
     ports:
       - "25565:25565"
     volumes:

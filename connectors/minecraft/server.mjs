@@ -169,6 +169,7 @@ async function guarded(bot, work) {
 }
 
 async function run(bot, op, args) {
+  if (op.startsWith("key:")) return guarded(bot, () => press(bot, op.slice(4), args));
   if (["goto", "mine", "craft"].includes(op)) return guarded(bot, () => act(bot, op, args));
   return act(bot, op, args);
 }
@@ -183,6 +184,10 @@ async function act(bot, op, args) {
     }
     case "mine": return mine(bot, args);
     case "craft": return craft(bot, args);
+    case "clic_gauche": return leftClick(bot);
+    case "clic_droit": return rightClick(bot);
+    case "objet_en_main": return slot(bot, args);
+    case "regarder": return look(bot, args);
     case "chat": { const m = text(args, "message").slice(0, 240); bot.chat(m); return { envoye: true }; }
     case "stop":
       bot.pathfinder.stop(); bot.clearControlStates(); bot.stopDigging?.();
@@ -240,6 +245,69 @@ async function command(bot, nom, args) {
   return { commande: line, reponse: reponse.slice(0, 20) };
 }
 
+/** Libellés des touches du joueur ; la liste elle-même vient du bot (bot.controlState). */
+const KEY_LABELS = { forward: "Avancer", back: "Reculer", left: "Aller à gauche", right: "Aller à droite", jump: "Sauter", sprint: "Sprinter", sneak: "S'accroupir" };
+const KEYS = Object.keys(KEY_LABELS);
+
+/** Touches du joueur : celles du bot s'il est connecté, sinon les touches de base de Minecraft. */
+function keys(bot) { return bot ? Object.keys(bot.controlState) : KEYS; }
+
+/** Appuie sur une touche pendant `duree` ms (5 s au plus), puis la relâche. */
+async function press(bot, key, args) {
+  if (!(key in bot.controlState)) throw new Failure(`Touche inconnue : ${key}`);
+  const ms = args.duree === undefined || args.duree === "" ? 500 : num(args, "duree", 50, 5000);
+  bot.setControlState(key, true);
+  try { await new Promise((r) => setTimeout(r, ms)); } finally { bot.setControlState(key, false); }
+  return { touche: key, duree: ms, position: pos(bot.entity.position) };
+}
+
+/** Clic gauche : frappe ce que le joueur vise (créature) ou casse le bloc visé. */
+async function leftClick(bot) {
+  const target = bot.entityAtCursor?.(4);
+  if (target) { bot.attack(target); return { clic: "gauche", frappe: target.name ?? target.username ?? target.type }; }
+  const block = bot.blockAtCursor(5);
+  if (!block || block.name === "air") { bot.swingArm(); return { clic: "gauche", vise: "rien" }; }
+  await within(bot.dig(block), 30_000, "Bloc trop long à casser");
+  return { clic: "gauche", casse: block.name, position: pos(block.position) };
+}
+
+/** Clic droit : utilise le bloc visé (porte, coffre, établi), pose le bloc tenu, ou utilise l'objet en main. */
+async function rightClick(bot) {
+  const block = bot.blockAtCursor(5);
+  const held = bot.heldItem;
+  if (block && block.name !== "air") {
+    if (held && bot.registry.blocksByName[held.name]) {
+      const face = new Vec3(0, 1, 0);
+      await within(bot.placeBlock(block, face), 5_000, "Pose impossible");
+      return { clic: "droit", pose: held.name, position: pos(block.position.plus(face)) };
+    }
+    await bot.activateBlock(block);
+    return { clic: "droit", utilise: block.name };
+  }
+  bot.activateItem();
+  await new Promise((r) => setTimeout(r, 1600)); // manger, boire, tirer à l'arc
+  bot.deactivateItem();
+  return { clic: "droit", objet: held?.name ?? "main vide" };
+}
+
+/** Molette ou touches 1 à 9 : choisit l'objet en main. */
+function slot(bot, args) {
+  const n = num(args, "case", 1, 9);
+  bot.setQuickBarSlot(n - 1);
+  return { case: n, en_main: bot.heldItem?.name ?? "rien" };
+}
+
+/** Souris : tourne la tête de `gauche_droite` et `haut_bas` degrés. */
+async function look(bot, args) {
+  const dx = args.gauche_droite === undefined || args.gauche_droite === "" ? 0 : num(args, "gauche_droite", -360, 360);
+  const dy = args.haut_bas === undefined || args.haut_bas === "" ? 0 : num(args, "haut_bas", -180, 180);
+  const rad = Math.PI / 180;
+  const pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, bot.entity.pitch - dy * rad));
+  await bot.look(bot.entity.yaw - dx * rad, pitch, true);
+  const b = bot.blockAtCursor(5);
+  return { vise: b?.name ?? "rien" };
+}
+
 /** Bot connecté s'il l'est déjà ou se connecte vite ; sinon rien (la liste des outils n'attend pas). */
 async function botIfReachable(ms) {
   try { return await within(botFor(SERVER), ms, "lent"); } catch { return null; }
@@ -269,23 +337,43 @@ const TOOLS = [
     { objet: z.string(), nombre: value.optional() }, false, "craft"],
   ["parler", "Parler", "Le bot écrit un message dans le chat du jeu.", { message: z.string() }, false, "chat"],
   ["stop", "Stop", "Arrête tout de suite ce que fait le bot.", {}, true, "stop"],
+  // La souris du joueur.
+  ["clic_gauche", "Clic gauche", "Comme le clic gauche du joueur : frappe la créature visée ou casse le bloc visé.", {}, false, "clic_gauche"],
+  ["clic_droit", "Clic droit", "Comme le clic droit : utilise le bloc visé (porte, coffre…), pose le bloc tenu, ou utilise l'objet en main (manger, arc…).", {}, false, "clic_droit"],
+  ["objet_en_main", "Objet en main", "Comme les touches 1 à 9 : prend en main l'objet de cette case de la barre.", { case: value }, false, "objet_en_main"],
+  ["regarder", "Regarder", "Comme la souris : tourne la tête (degrés ; gauche_droite positif = à gauche, haut_bas positif = vers le haut).", { gauche_droite: value.optional(), haut_bas: value.optional() }, false, "regarder"],
 ];
+
+/** Exécute une opération du bot et la met en forme MCP (erreur lisible si ça échoue). */
+function tool(op) {
+  return async (args) => {
+    try {
+      const bot = await botFor(SERVER);
+      const result = await run(bot, op, args ?? {});
+      return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
+    } catch (e) {
+      return { isError: true, content: [{ type: "text", text: e instanceof Failure ? e.message : "Erreur du bot : " + e.message }] };
+    }
+  };
+}
 
 async function mcpServer() {
   const server = new McpServer({ name: "minecraft", title: "Minecraft", version: "0.3.0" });
   for (const [name, title, description, inputSchema, readOnly, op] of TOOLS) {
-    server.registerTool(name, { title, description, inputSchema, annotations: { title, readOnlyHint: readOnly } }, async (args) => {
-      try {
-        const bot = await botFor(SERVER);
-        const result = await run(bot, op, args ?? {});
-        return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
-      } catch (e) {
-        return { isError: true, content: [{ type: "text", text: e instanceof Failure ? e.message : "Erreur du bot : " + e.message }] };
-      }
-    });
+    server.registerTool(name, { title, description, inputSchema, annotations: { title, readOnlyHint: readOnly } }, tool(op));
+  }
+  const bot = await botIfReachable(10_000);
+  // Une carte par touche du joueur (la liste vient du bot), comme une manette.
+  for (const key of keys(bot)) {
+    const title = KEY_LABELS[key] ?? key;
+    server.registerTool("touche_" + key, {
+      title,
+      description: `Comme la touche « ${title} » du joueur : appuyée pendant « duree » millisecondes (500 par défaut, 5000 au plus). S'arrête si un ennemi approche.`,
+      inputSchema: { duree: value.optional() },
+      annotations: { title, readOnlyHint: false },
+    }, tool("key:" + key));
   }
   // Une carte par commande du jeu que le serveur autorise au bot (validation à chaque fois).
-  const bot = await botIfReachable(10_000);
   for (const c of commands(bot)) {
     const title = "/" + c.nom;
     const description = `Lance la commande ${title} dans le jeu et renvoie la réponse du serveur. Usages : ${c.usages.join(" · ") || title}`;

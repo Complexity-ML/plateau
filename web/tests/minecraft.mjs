@@ -31,14 +31,16 @@ try{
   const res=await post("/services",{name:"Minecraft",kind:"mcp",url:"http://127.0.0.1:38098/mcp",token:key});
   assert.equal(res.status,200,await res.clone().text());
   const svc=await res.json();
-  assert.equal(svc.total,6,"6 outils sans serveur Minecraft (pas de commandes)");
+  assert.equal(svc.total,17,"17 outils sans serveur Minecraft (actions, souris, touches ; pas de commandes)");
 
   const {id}=await (await post("/projects",{name:"Test Minecraft"})).json();
   assert.ok((await post(`/projects/${id}/environments/${svc.id}`,{},"PUT")).ok);
   const palette=await (await session.request(base+`/projects/${id}/palette`)).json();
   const ops=palette.sources[0].cards;
   const by=(l)=>ops.find(c=>c.label===l);
-  assert.deepEqual(ops.map(c=>c.label).sort(),["Aller à","Fabriquer","Miner","Observer","Parler","Stop"]);
+  assert.deepEqual(ops.map(c=>c.label).sort(),["Aller à","Aller à droite","Aller à gauche","Avancer","Clic droit","Clic gauche","Fabriquer",
+    "Miner","Objet en main","Observer","Parler","Reculer","Regarder","S'accroupir","Sauter","Sprinter","Stop"]);
+  assert.equal(by("Avancer").kind,"source_write");
   assert.equal(by("Observer").kind,"source_action");
   assert.equal(by("Stop").kind,"source_action");
   assert.equal(by("Aller à").kind,"source_write");
@@ -59,7 +61,7 @@ try{
   const card=JSON.stringify(live.get("card:o"));
   assert.equal(runs.get(run.runId).status,"error");
   assert.ok(card.includes("injoignable"),"le message du bot remonte : "+card);
-  console.log("OK · Minecraft en MCP (6 cartes, erreur du bot visible)");
+  console.log("OK · Minecraft en MCP (17 cartes : actions, souris, touches ; erreur du bot visible)");
   process.exitCode=0;
 }finally{
   provider?.destroy();

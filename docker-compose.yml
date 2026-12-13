@@ -27,9 +27,6 @@ services:
       PLATEAU_SLACK_CLIENT_SECRET: ${PLATEAU_SLACK_CLIENT_SECRET:-}
       PLATEAU_NOTION_CLIENT_ID: ${PLATEAU_NOTION_CLIENT_ID:-}
       PLATEAU_NOTION_CLIENT_SECRET: ${PLATEAU_NOTION_CLIENT_SECRET:-}
-      # Connecteur Minecraft (profil « minecraft ») : http://minecraft-connector:8095 et son jeton.
-      PLATEAU_MINECRAFT_CONNECTOR: ${PLATEAU_MINECRAFT_CONNECTOR:-}
-      PLATEAU_MINECRAFT_TOKEN: ${PLATEAU_MINECRAFT_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -68,17 +65,22 @@ services:
   caddy:
     image: caddy:2
     profiles: ["https"]
-    command: ["caddy", "reverse-proxy", "--from", "${PLATEAU_DOMAIN:-localhost}", "--to", "plateau:8080"]
+    # Plateau, et le serveur MCP Minecraft sous /minecraft/ (profil « minecraft »).
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    environment:
+      PLATEAU_DOMAIN: ${PLATEAU_DOMAIN:-localhost}
     ports:
       - "80:80"
       - "443:443"
     volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data
     depends_on:
       - plateau
     restart: unless-stopped
 
-  # Minecraft (profil « minecraft ») : un serveur Java 26.2 et le connecteur qui y fait jouer les bots.
+  # Minecraft (profil « minecraft ») : un serveur Java 26.2 et un serveur MCP qui y fait jouer un bot,
+  # joignable en https://<PLATEAU_DOMAIN>/minecraft/mcp avec la clé PLATEAU_MINECRAFT_TOKEN.
   #   docker compose --profile https --profile minecraft up -d --build
   # Accepter MINECRAFT_EULA=TRUE revient à accepter le contrat de Mojang (aka.ms/MinecraftEULA).
   minecraft:
@@ -94,6 +96,8 @@ services:
       MOTD: Plateau
       # Joueurs autorisés (noms séparés par des virgules, bot compris). Vide = ouvert à tous.
       WHITELIST: ${MINECRAFT_WHITELIST:-}
+      # Opérateurs : le bot l'est, pour que les cartes « /commande » couvrent tout le jeu.
+      OPS: ${MINECRAFT_OPS:-PlateauBot}
     ports:
       - "25565:25565"
     volumes:
@@ -106,6 +110,8 @@ services:
     environment:
       PLATEAU_MINECRAFT_TOKEN: ${PLATEAU_MINECRAFT_TOKEN:-}
       MINECRAFT_VERSION: "26.2"
+      MINECRAFT_HOST: minecraft
+      MINECRAFT_BOT: ${MINECRAFT_BOT:-PlateauBot}
     depends_on:
       - minecraft
     restart: unless-stopped

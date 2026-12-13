@@ -1,0 +1,12 @@
+# HTTPS automatique pour PLATEAU_DOMAIN (profil « https »).
+{$PLATEAU_DOMAIN:localhost} {
+	# Serveur MCP Minecraft (profil « minecraft ») : /minecraft/mcp -> connecteur /mcp.
+	handle_path /minecraft/* {
+		reverse_proxy minecraft-connector:8095 {
+			flush_interval -1
+		}
+	}
+	handle {
+		reverse_proxy plateau:8080
+	}
+}

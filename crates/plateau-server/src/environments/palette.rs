@@ -138,8 +138,8 @@ pub async fn execute(
                 )
                 .await?
             } else {
-                // Le bot Minecraft marche ou mine : plus long qu'un appel web.
-                let limit = if src.kind == "minecraft" { 160 } else { 25 };
+                // Un outil MCP peut agir longtemps (un bot qui marche) : plus long qu'un appel web.
+                let limit = if src.kind == "mcp" { super::discovery::MCP_CALL_SECS + 10 } else { 25 };
                 tokio::time::timeout(std::time::Duration::from_secs(limit), src.call(op, extract(&input)?))
                     .await?
             }

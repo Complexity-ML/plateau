@@ -24,7 +24,7 @@ type Source = {
   syncedAt:string|null; revision:number; error:string|null; projects:string[];
 };
 type Item = { id:string; name:string; kind:string; description?:string; state?:string; fields?:string[]; related?:string[]; access?:string };
-const names = new Map(Object.entries({postgres:"PostgreSQL",mysql:"MySQL / MariaDB",smtp:"Envoi d’emails",cloud:"Infra cloud",app:"Application connectée",minecraft:"Minecraft",s3:"Stockage de fichiers",resource:"Données",action:"Opération",event:"Événement",prompt:"Consigne",openapi:"API",mcp:"Serveur MCP",manifest:"Description",push:"Connecteur local"}));
+const names = new Map(Object.entries({postgres:"PostgreSQL",mysql:"MySQL / MariaDB",smtp:"Envoi d’emails",cloud:"Infra cloud",app:"Application connectée",s3:"Stockage de fichiers",resource:"Données",action:"Opération",event:"Événement",prompt:"Consigne",openapi:"API",mcp:"Serveur MCP",manifest:"Description",push:"Connecteur local"}));
 const label = (key:string)=>names.get(key) ?? key;
 function localFields(fileName:string,text:string){
   let fields:string[];
@@ -167,25 +167,17 @@ const GROUPS:{title:string;tiles:Tile[]}[]=[
     {id:"google",title:"Gmail",text:"Chercher, lire et envoyer des emails",app:"google"},
     {id:"notion",title:"Notion",text:"Chercher, lire et remplir vos bases",app:"notion"},
   ]},
-  {title:"Jeux",tiles:[
-    {id:"minecraft",title:"Minecraft",text:"Un bot rejoint votre serveur et obéit aux cartes",pick:{kind:"minecraft",title:"Minecraft"}},
-  ]},
   {title:"Autres",tiles:[
     {id:"openapi",title:"Application en ligne",text:"Avec son adresse et sa clé (description OpenAPI)",pick:{kind:"openapi",title:"Application en ligne"}},
     {id:"mcp",title:"Serveur MCP",text:"Ses outils deviennent des cartes",pick:{kind:"mcp",title:"Serveur MCP"}},
   ]},
 ];
 
-/** Types de service qui demandent un composant installé sur le serveur. */
-const INSTALLED={minecraft:true};
-
 /** Une tuile par type de service : un clic ouvre son formulaire, ou la connexion en un clic. */
 function ServiceTiles({onPick}:{onPick:(p:Pick)=>void}) {
   const [apps,setApps]=useState<App[]>([]);
-  const [installed,setInstalled]=useState<Record<string,boolean>>({});
   useEffect(()=>{
     request<App[]>("apps").then(setApps).catch(()=>setApps([]));
-    request<Record<string,boolean>>("services/available").then(setInstalled).catch(()=>setInstalled({}));
   },[]);
   const tileClass="flex h-full items-start gap-3 rounded-xl border bg-card p-4 text-left transition-colors";
   const body=(t:Tile,note?:string)=><>
@@ -207,8 +199,6 @@ function ServiceTiles({onPick}:{onPick:(p:Pick)=>void}) {
               ? <a key={t.id} href={"/api/apps/"+t.app+"/start"} className={cn(tileClass,"hover:bg-accent")}>{body(t)}</a>
               : <div key={t.id} aria-disabled className={cn(tileClass,"opacity-60")}>{body(t,"À activer sur le serveur")}</div>;
           }
-          if(t.pick && t.pick.kind in INSTALLED && !installed[t.pick.kind])
-            return <div key={t.id} aria-disabled className={cn(tileClass,"opacity-60")}>{body(t,"Pas installé sur ce serveur")}</div>;
           return <button key={t.id} type="button" onClick={()=>onPick(t.pick!)} className={cn(tileClass,"hover:bg-accent")}>{body(t)}</button>;
         })}
       </div>
@@ -290,7 +280,6 @@ function ConnectForm({pick,close,saved}:{pick:Pick;close:()=>void;saved:(id:stri
   const isDb=kind==="postgres"||kind==="mysql";
   const [mail,setMail]=useState({host:"",port:"",user:"",from:"",tls:"starttls"});
   const [store,setStore]=useState({endpoint:"",bucket:"",region:"",key:""});
-  const [game,setGame]=useState({host:"minecraft",port:"",bot:"PlateauBot"});
   const provider=pick.provider??"ovh";
   const [cloud,setCloud]=useState({provider,region:"",code:CLOUDS[provider].example,keys:{} as Record<string,string>});
   const cloudInfo=CLOUDS[cloud.provider];
@@ -298,7 +287,6 @@ function ConnectForm({pick,close,saved}:{pick:Pick;close:()=>void;saved:(id:stri
     kind==="smtp"?mail.host.trim()&&mail.from.trim():
     kind==="s3"?store.endpoint.trim()&&store.bucket.trim()&&store.key.trim()&&token:
     kind==="cloud"?cloudInfo.keys.every(([k])=>cloud.keys[k]?.trim()):
-    kind==="minecraft"?game.host.trim()&&game.bot.trim():
     isDb?db.host.trim()&&db.database.trim()&&db.user.trim():
     url.trim()&&(!["header","query"].includes(authMode)||authName.trim())&&(authMode!=="basic"||login.trim()));
   async function save(){
@@ -308,7 +296,6 @@ function ConnectForm({pick,close,saved}:{pick:Pick;close:()=>void;saved:(id:stri
       const auth={mode:authMode==="none"?"":authMode,name:authName.trim()};
       const body=kind==="smtp"?{name,kind,token,host:mail.host,port:mail.port?Number(mail.port):undefined,user:mail.user,from:mail.from,tls:mail.tls}:
         kind==="s3"?{name,kind,token,endpoint:store.endpoint,bucket:store.bucket,region:store.region,user:store.key}:
-        kind==="minecraft"?{name,kind,host:game.host,port:game.port?Number(game.port):undefined,user:game.bot}:
         kind==="cloud"?{name,kind,provider:cloud.provider,region:cloud.region.trim()||cloudInfo.region,keys:cloud.keys,code:cloud.code}:
         isDb?{name,kind,token,host:db.host,port:db.port?Number(db.port):undefined,database:db.database,user:db.user}:{name,kind,url,token:secret,auth};
       const data=await request<{id:string;total:number;auth?:{mode:string;name:string}}>("services","POST",body);
@@ -362,23 +349,6 @@ function ConnectForm({pick,close,saved}:{pick:Pick;close:()=>void;saved:(id:stri
             <FieldLabel htmlFor="svc-smtp-pass">Mot de passe</FieldLabel>
             <Input id="svc-smtp-pass" type="password" autoComplete="new-password" value={token} onChange={e=>setToken(e.target.value)} />
             <FieldDescription>Chiffré sur le serveur. Donne la carte « Envoyer un email », qui attend une validation avant chaque envoi.</FieldDescription>
-          </Field>
-          </> : kind==="minecraft" ? <>
-          <div className="grid grid-cols-[1fr_7rem] gap-3">
-            <Field>
-              <FieldLabel htmlFor="svc-mc-host">Adresse du serveur Minecraft</FieldLabel>
-              <Input id="svc-mc-host" value={game.host} onChange={e=>setGame({...game,host:e.target.value})} required placeholder="minecraft" />
-              <FieldDescription>« minecraft » = le serveur installé avec Plateau. Sinon, l’adresse de votre serveur.</FieldDescription>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="svc-mc-port">Port</FieldLabel>
-              <Input id="svc-mc-port" inputMode="numeric" value={game.port} onChange={e=>setGame({...game,port:e.target.value.replace(/\D/g,"")})} placeholder="25565" />
-            </Field>
-          </div>
-          <Field>
-            <FieldLabel htmlFor="svc-mc-bot">Nom du bot</FieldLabel>
-            <Input id="svc-mc-bot" value={game.bot} onChange={e=>setGame({...game,bot:e.target.value})} required maxLength={16} />
-            <FieldDescription>Le joueur qui apparaît dans le jeu. Minecraft Java 26.2, serveur en mode hors ligne (online-mode=false). Observer et Arrêter s’exécutent directement ; Aller à, Miner, Fabriquer et Écrire attendent une validation. Si un ennemi approche à moins de 8 blocs, le bot s’arrête et la carte passe en erreur.</FieldDescription>
           </Field>
           </> : kind==="cloud" ? <>
           <div className="grid gap-3">

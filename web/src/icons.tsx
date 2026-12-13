@@ -30,7 +30,7 @@ const PATHS: Record<string, string> = {
 
 /** Icône d'un type de service : base de données, application en ligne, serveur MCP. */
 export function serviceIcon(kind: string) {
-  return kind === "postgres" || kind === "mysql" ? "data" : kind === "mcp" ? "plug" : kind === "openapi" ? "globe" : kind === "smtp" ? "mail" : kind === "s3" ? "folder" : kind === "cloud" ? "cloud" : kind === "app" ? "plug" : kind === "minecraft" ? "compute" : "data";
+  return kind === "postgres" || kind === "mysql" ? "data" : kind === "mcp" ? "plug" : kind === "openapi" ? "globe" : kind === "smtp" ? "mail" : kind === "s3" ? "folder" : kind === "cloud" ? "cloud" : kind === "app" ? "plug" : "data";
 }
 
 /** Icône et couleur d'une carte de service, d'après l'opération (lire, ajouter, modifier, supprimer…). */
@@ -69,14 +69,6 @@ export function operationIcon(capabilityId: string, access?: string): { icon: st
     if (op === "comment") return { icon: "pencil", ...write };
     if (op === "read" || op === "history" || op === "query") return { icon: "data", ...read };
     return { icon: "search", ...read };
-  }
-  if (scope === "mc") {
-    if (op === "observe") return { icon: "search", ...read };
-    if (op === "stop") return { icon: "stop", ...read };
-    if (op === "goto") return { icon: "out", ...write };
-    if (op === "mine") return { icon: "tool", ...write };
-    if (op === "craft") return { icon: "plus", ...write };
-    if (op === "chat") return { icon: "mail", ...write };
   }
   if (scope === "webhooks") return { icon: "trigger", color: "#9A6406" };
   if (scope === "tool") return { icon: "tool", ...(access === "read" ? read : write) };

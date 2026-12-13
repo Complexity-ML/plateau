@@ -1,7 +1,11 @@
-// Connecteur Minecraft de Plateau. Réseau interne seulement : Plateau l'appelle avec un jeton partagé.
-// POST /call {serveur:{hote,port,nom}, operation, champs} → résultat JSON.
-// Un bot par (hôte, port, nom), créé au premier appel et gardé connecté.
+// Connecteur Minecraft : un serveur MCP (Streamable HTTP, sans session) qui fait jouer un bot.
+// POST /mcp avec la clé (en-tête « Authorization: Bearer <clé> » ou paramètre ?key=<clé>).
+// Plateau le branche comme n'importe quel serveur MCP ; Claude ou ChatGPT aussi.
+// Le bot est créé au premier appel et reste connecté.
 import http from "node:http";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { z } from "zod";
 import { timingSafeEqual } from "node:crypto";
 import mineflayer from "mineflayer";
 import pathfinderModule from "mineflayer-pathfinder";
@@ -11,6 +15,11 @@ const { pathfinder, Movements, goals } = pathfinderModule;
 const PORT = Number(process.env.PORT ?? 8095);
 const TOKEN = process.env.PLATEAU_MINECRAFT_TOKEN ?? "";
 const VERSION = process.env.MINECRAFT_VERSION ?? "26.2";
+const SERVER = {
+  hote: process.env.MINECRAFT_HOST ?? "minecraft",
+  port: Number(process.env.MINECRAFT_PORT ?? 25565),
+  nom: process.env.MINECRAFT_BOT ?? "PlateauBot",
+};
 if (TOKEN.length < 16) { console.error("PLATEAU_MINECRAFT_TOKEN (16 caractères ou plus) est requis"); process.exit(1); }
 
 class Failure extends Error {}
@@ -26,6 +35,8 @@ async function botFor(s) {
   if (known?.pending) return known.pending;
   const bot = mineflayer.createBot({ host: s.hote, port: s.port, username: s.nom, auth: "offline", version: VERSION });
   bot.loadPlugin(pathfinder);
+  bot.commandTree = null;
+  bot._client.on("declare_commands", (packet) => { bot.commandTree = packet; });
   const entry = { bot, ready: false };
   entry.pending = new Promise((resolve, reject) => {
     const timer = setTimeout(() => { bot.quit(); reject(new Failure("Le serveur Minecraft ne répond pas (30 s)")); }, 30_000);
@@ -180,8 +191,63 @@ async function act(bot, op, args) {
   }
 }
 
-function authorized(req) {
-  const given = Buffer.from((req.headers.authorization ?? "").replace(/^Bearer /, ""));
+/** Commandes d'administration du serveur jamais proposées : elles pourraient vous enfermer dehors ou l'arrêter. */
+const HIDDEN = new Set(["stop", "op", "deop", "ban", "ban-ip", "pardon", "pardon-ip", "whitelist", "kick", "save-off", "transfer", "debug", "jfr", "perf"]);
+
+/**
+ * Commandes que le serveur autorise au bot (liste envoyée à la connexion), avec quelques
+ * exemples d'usage tirés de l'arbre : [{nom, usages}]. Un bot opérateur en voit beaucoup plus.
+ */
+export function commands(bot) {
+  const tree = bot?.commandTree;
+  if (!tree) return [];
+  const nodes = tree.nodes;
+  const label = (n) => n.flags.command_node_type === 1 ? n.extraNodeData.name : `<${n.extraNodeData.name}>`;
+  const out = [];
+  for (const i of nodes[tree.rootIndex].children) {
+    const top = nodes[i];
+    if (top?.flags.command_node_type !== 1) continue;
+    const nom = top.extraNodeData.name;
+    if (HIDDEN.has(nom) || !/^[a-z0-9_-]{1,40}$/.test(nom)) continue;
+    const usages = [];
+    const walk = (idx, path, depth) => {
+      if (usages.length >= 8) return;
+      const n = nodes[idx];
+      const here = [...path, label(n)];
+      if (n.flags.has_command) usages.push(here.join(" "));
+      if (n.flags.has_redirect_node || depth >= 4) { if (n.children.length || n.flags.has_redirect_node) usages.push(here.join(" ") + " …"); return; }
+      for (const c of n.children) walk(c, here, depth + 1);
+    };
+    walk(i, [], 0);
+    out.push({ nom, usages: [...new Set(usages)].slice(0, 8) });
+  }
+  return out.sort((a, b) => a.nom.localeCompare(b.nom));
+}
+
+/** Lance « /commande arguments » et renvoie ce que le serveur répond dans les 1,5 s. */
+async function command(bot, nom, args) {
+  if (HIDDEN.has(nom) || !commands(bot).some((c) => c.nom === nom)) throw new Failure(`Commande /${nom} non autorisée pour le bot`);
+  const rest = typeof args.arguments === "string" ? args.arguments.trim() : args.arguments === undefined ? "" : String(args.arguments);
+  if (rest.length > 200 || /[\r\n]/.test(rest)) throw new Failure("Arguments trop longs ou sur plusieurs lignes");
+  const line = `/${nom}${rest ? " " + rest : ""}`;
+  const reponse = [];
+  const listen = (msg, position) => { if (position !== "chat") reponse.push(String(msg).slice(0, 300)); };
+  bot.on("messagestr", listen);
+  try {
+    bot.chat(line);
+    await new Promise((r) => setTimeout(r, 1500));
+  } finally { bot.off("messagestr", listen); }
+  return { commande: line, reponse: reponse.slice(0, 20) };
+}
+
+/** Bot connecté s'il l'est déjà ou se connecte vite ; sinon rien (la liste des outils n'attend pas). */
+async function botIfReachable(ms) {
+  try { return await within(botFor(SERVER), ms, "lent"); } catch { return null; }
+}
+
+function authorized(req, url) {
+  const raw = (req.headers.authorization ?? "").replace(/^Bearer /, "") || url.searchParams.get("key") || "";
+  const given = Buffer.from(raw);
   const expected = Buffer.from(TOKEN);
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
@@ -191,31 +257,76 @@ function send(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-function server(s) {
-  if (!s || typeof s !== "object") throw new Failure("Serveur manquant");
-  const hote = String(s.hote ?? "").trim(), nom = String(s.nom ?? "").trim(), port = Number(s.port ?? 25565);
-  if (!/^[A-Za-z0-9.-]{1,253}$/.test(hote)) throw new Failure("Adresse du serveur invalide");
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Failure("Port invalide");
-  if (!/^[A-Za-z0-9_]{3,16}$/.test(nom)) throw new Failure("Nom du bot : 3 à 16 lettres, chiffres ou _");
-  return { hote, port, nom };
+const value = z.union([z.number(), z.string()]);
+/** Les outils du bot. readOnlyHint : Observer et Stop partent directement, le reste demande validation dans Plateau. */
+const TOOLS = [
+  ["observer", "Observer", "Position, vie, inventaire, blocs utiles et ennemis proches du bot.", {}, true, "observe"],
+  ["aller", "Aller à", "Le bot marche jusqu'aux coordonnées x, y, z (90 s au plus). S'arrête si un ennemi approche.",
+    { x: value, y: value, z: value }, false, "goto"],
+  ["miner", "Miner", "Le bot casse des blocs d'un type (ex. oak_log) à moins de 32 blocs et ramasse ce qui tombe. S'arrête si un ennemi approche.",
+    { bloc: z.string(), nombre: value.optional() }, false, "mine"],
+  ["fabriquer", "Fabriquer", "Le bot fabrique un objet (ex. wooden_pickaxe) avec son inventaire, à l'établi s'il en faut un. S'arrête si un ennemi approche.",
+    { objet: z.string(), nombre: value.optional() }, false, "craft"],
+  ["parler", "Parler", "Le bot écrit un message dans le chat du jeu.", { message: z.string() }, false, "chat"],
+  ["stop", "Stop", "Arrête tout de suite ce que fait le bot.", {}, true, "stop"],
+];
+
+async function mcpServer() {
+  const server = new McpServer({ name: "minecraft", title: "Minecraft", version: "0.3.0" });
+  for (const [name, title, description, inputSchema, readOnly, op] of TOOLS) {
+    server.registerTool(name, { title, description, inputSchema, annotations: { title, readOnlyHint: readOnly } }, async (args) => {
+      try {
+        const bot = await botFor(SERVER);
+        const result = await run(bot, op, args ?? {});
+        return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
+      } catch (e) {
+        return { isError: true, content: [{ type: "text", text: e instanceof Failure ? e.message : "Erreur du bot : " + e.message }] };
+      }
+    });
+  }
+  // Une carte par commande du jeu que le serveur autorise au bot (validation à chaque fois).
+  const bot = await botIfReachable(10_000);
+  for (const c of commands(bot)) {
+    const title = "/" + c.nom;
+    const description = `Lance la commande ${title} dans le jeu et renvoie la réponse du serveur. Usages : ${c.usages.join(" · ") || title}`;
+    server.registerTool("commande_" + c.nom, {
+      title, description,
+      inputSchema: { arguments: z.string().optional().describe("Ce qui suit la commande, ex. « set day » pour /time") },
+      annotations: { title, readOnlyHint: false },
+    }, async (args) => {
+      try {
+        const b = await botFor(SERVER);
+        const result = await command(b, c.nom, args ?? {});
+        return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
+      } catch (e) {
+        return { isError: true, content: [{ type: "text", text: e instanceof Failure ? e.message : "Erreur du bot : " + e.message }] };
+      }
+    });
+  }
+  return server;
 }
 
 export const app = http.createServer(async (req, res) => {
-  if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true, bots: bots.size });
-  if (req.method !== "POST" || req.url !== "/call") return send(res, 404, { erreur: "Introuvable" });
-  if (!authorized(req)) return send(res, 401, { erreur: "Jeton refusé" });
+  const url = new URL(req.url ?? "/", "http://connecteur");
+  if (req.method === "GET" && url.pathname === "/health") return send(res, 200, { ok: true, bot: bots.size > 0 });
+  if (url.pathname !== "/mcp") return send(res, 404, { erreur: "Introuvable" });
+  if (!authorized(req, url)) return send(res, 401, { erreur: "Clé refusée" });
+  if (req.method !== "POST") return send(res, 405, { erreur: "POST attendu" });
   let body = "";
   for await (const chunk of req) { body += chunk; if (body.length > 64_000) return send(res, 413, { erreur: "Trop volumineux" }); }
+  let parsed;
+  try { parsed = JSON.parse(body || "null"); } catch { return send(res, 400, { erreur: "JSON invalide" }); }
+  const server = await mcpServer();
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  res.on("close", () => { transport.close(); server.close(); });
   try {
-    const { serveur, operation, champs } = JSON.parse(body || "{}");
-    const s = server(serveur);
-    const bot = await botFor(s);
-    send(res, 200, await run(bot, String(operation), champs && typeof champs === "object" ? champs : {}));
+    await server.connect(transport);
+    await transport.handleRequest(req, res, parsed);
   } catch (e) {
-    send(res, e instanceof Failure || e instanceof SyntaxError ? 400 : 500, { erreur: e.message });
+    if (!res.headersSent) send(res, 500, { erreur: e.message });
   }
 });
 
 if (process.argv[1]?.endsWith("server.mjs")) {
-  app.listen(PORT, "0.0.0.0", () => console.log(`Connecteur Minecraft prêt sur le port ${PORT} (Minecraft ${VERSION})`));
+  app.listen(PORT, "0.0.0.0", () => console.log(`Connecteur Minecraft (MCP) prêt sur le port ${PORT}, bot ${SERVER.nom} → ${SERVER.hote}:${SERVER.port} (Minecraft ${VERSION})`));
 }

@@ -280,7 +280,13 @@ async fn mcp(source: &Source, client: reqwest::Client) -> Result<Value> {
             } else {
                 "write"
             };
-            items.push(json!({"id":format!("tool:{}",t["name"].as_str().unwrap_or_default()),"name":t["name"],"kind":"action","description":t["description"],"fields":keys(&t["inputSchema"]["properties"]),"access":access}));
+            // Le titre lisible (« /time ») s'il existe, sinon le nom technique de l'outil.
+            let label = [&t["title"], &t["annotations"]["title"], &t["name"]]
+                .into_iter()
+                .find(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+                .cloned()
+                .unwrap_or(Value::Null);
+            items.push(json!({"id":format!("tool:{}",t["name"].as_str().unwrap_or_default()),"name":label,"kind":"action","description":t["description"],"fields":keys(&t["inputSchema"]["properties"]),"access":access}));
         }
     }
     if info.capabilities.resources.is_some() {
@@ -336,6 +342,9 @@ pub fn check_url(raw: &str) -> Result<reqwest::Url> {
     );
     Ok(url)
 }
+
+/// Durée maximale d'un appel d'outil MCP.
+pub const MCP_CALL_SECS: u64 = 150;
 
 fn client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
@@ -398,9 +407,6 @@ pub async fn fetch_full(source: &Source) -> Result<(Value, String, Option<Auth>)
         let provider = reqwest::Url::parse(&source.url)?.host_str().unwrap_or_default().to_string();
         return Ok((checked(super::apps::operations(&provider).as_array().cloned().unwrap_or_default())?, String::new(), None));
     }
-    if source.kind == "minecraft" {
-        return Ok((checked(super::minecraft::discover(&source.url).await?)?, String::new(), None));
-    }
     if source.kind == "cloud" {
         return Ok((checked(super::infra::discover(&source.id, &source.url, &source.token).await?)?, String::new(), None));
     }
@@ -444,18 +450,17 @@ impl Source {
         if self.kind == "s3" {
             return super::files::call(&self.url, &self.token, id, args).await;
         }
-        if self.kind == "minecraft" {
-            return super::minecraft::call(&self.url, id, args).await;
-        }
         ensure!(self.kind != "cloud" && self.kind != "app", "Appel réservé au moteur");
         if self.kind == "mcp" {
             let name = id.strip_prefix("tool:").context("Outil MCP attendu")?;
             let config = self.mcp_config()?;
+            // Un outil MCP peut agir longtemps (un bot qui marche, une recherche) : 150 s au plus.
+            let slow = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(MCP_CALL_SECS))
+                .build()?;
             let peer = ClientConfig::default()
-                .serve(StreamableHttpClientTransport::with_client(
-                    client()?,
-                    config,
-                ))
+                .serve(StreamableHttpClientTransport::with_client(slow, config))
                 .await?;
             let result = peer
                 .call_tool(
@@ -463,10 +468,18 @@ impl Source {
                 )
                 .await?;
             peer.cancel().await?;
-            ensure!(
-                !result.is_error.unwrap_or(false),
-                "L’outil MCP a renvoyé une erreur"
-            );
+            if result.is_error.unwrap_or(false) {
+                // Le message de l'outil dit pourquoi (ex. « Danger : zombie approche »).
+                let said: Vec<String> = result
+                    .content
+                    .iter()
+                    .filter_map(|c| c.as_text().map(|t| t.text.chars().take(300).collect()))
+                    .collect();
+                anyhow::bail!(
+                    "L’outil MCP a renvoyé une erreur{}",
+                    if said.is_empty() { String::new() } else { format!(" : {}", said.join(" ")) }
+                );
+            }
             return Ok(result
                 .structured_content
                 .unwrap_or_else(|| json!(result.content)));

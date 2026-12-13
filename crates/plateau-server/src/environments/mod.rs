@@ -5,7 +5,6 @@ pub mod discovery;
 pub mod files;
 pub mod infra;
 pub mod mail;
-pub mod minecraft;
 pub mod palette;
 use crate::accounts::Account;
 use crate::{

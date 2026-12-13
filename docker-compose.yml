@@ -1,8 +1,11 @@
 # Tout Plateau en une commande :  docker compose up --build   puis  http://localhost:8080
 # Avec HTTPS (nécessaire pour le connecteur Claude / ChatGPT) : voir .env.example, puis
-#   docker compose --profile https up -d --build
+#   docker compose --profile https pull && docker compose --profile https up -d
+# (images compilées par la CI GitHub ; --build pour compiler sur place).
 services:
   plateau:
+    # Image compilée par la CI GitHub à chaque push sur main ; « build » sert seulement sans elle.
+    image: ghcr.io/complexity-ml/plateau:${PLATEAU_TAG:-latest}
     build: .
     ports:
       - "8080:8080"
@@ -106,6 +109,7 @@ services:
 
   # Le serveur MCP Minecraft vit dans son propre dépôt : github.com/Complexity-ML/minecraft-mcp
   minecraft-connector:
+    image: ghcr.io/complexity-ml/minecraft-mcp:latest
     build: https://github.com/Complexity-ML/minecraft-mcp.git#main
     profiles: ["minecraft"]
     environment:

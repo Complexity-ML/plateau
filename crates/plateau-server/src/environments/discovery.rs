@@ -233,7 +233,7 @@ fn manifest(doc: &Value) -> Result<Vec<Value>> {
 fn checked(mut items: Vec<Value>) -> Result<Value> {
     ensure!(
         items.len() <= 2000,
-        "Maximum de 2 000 capacités par environnement"
+        "Maximum de 2 000 opérations par service"
     );
     let mut ids = BTreeSet::new();
     for item in &items {

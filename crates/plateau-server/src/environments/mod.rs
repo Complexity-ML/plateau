@@ -41,7 +41,7 @@ pub fn router() -> Router<AppState> {
 }
 
 fn missing() -> ApiError {
-    ApiError(StatusCode::NOT_FOUND, "Environnement introuvable".into())
+    ApiError(StatusCode::NOT_FOUND, "Service introuvable".into())
 }
 pub async fn registry(db: &PgPool, user: Uuid) -> Result<Value, sqlx::Error> {
     let rows=sqlx::query("SELECT id,name,kind,url,secret IS NOT NULL AS has_key,auth,owns_environment(e,$1) AS owned,source_key IS NOT NULL AS managed,revision,synced_at,error,jsonb_array_length(capabilities) AS total,

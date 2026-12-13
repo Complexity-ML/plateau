@@ -321,6 +321,9 @@ async fn bounded(
             BTreeMap::from([("out".to_string(), Value::Array(batch.clone()))]),
         )
         .await?;
+        // Une mission (événement) suit le fil « suite » telle quelle ; un lot de lignes suit « out ».
+        let suite = if n == 1 { batch[0].clone() } else { Value::Array(batch.clone()) };
+        outputs.insert((bounds_id.to_string(), "suite".to_string()), suite);
         outputs.insert((bounds_id.to_string(), "out".to_string()), Value::Array(batch));
 
         // La séquence : les cartes entre les Bornes et la Vérification.

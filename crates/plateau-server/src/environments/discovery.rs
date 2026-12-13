@@ -398,6 +398,9 @@ pub async fn fetch_full(source: &Source) -> Result<(Value, String, Option<Auth>)
         let provider = reqwest::Url::parse(&source.url)?.host_str().unwrap_or_default().to_string();
         return Ok((checked(super::apps::operations(&provider).as_array().cloned().unwrap_or_default())?, String::new(), None));
     }
+    if source.kind == "minecraft" {
+        return Ok((checked(super::minecraft::discover(&source.url).await?)?, String::new(), None));
+    }
     if source.kind == "cloud" {
         return Ok((checked(super::infra::discover(&source.id, &source.url, &source.token).await?)?, String::new(), None));
     }
@@ -440,6 +443,9 @@ impl Source {
         }
         if self.kind == "s3" {
             return super::files::call(&self.url, &self.token, id, args).await;
+        }
+        if self.kind == "minecraft" {
+            return super::minecraft::call(&self.url, id, args).await;
         }
         ensure!(self.kind != "cloud" && self.kind != "app", "Appel réservé au moteur");
         if self.kind == "mcp" {

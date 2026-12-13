@@ -1,14 +1,14 @@
 // Logos des types de service (Simple Icons, licence CC0). Slack et AWS n'y figurent plus :
-// une icône neutre les remplace.
+// une icône neutre les remplace (de même pour Minecraft, absent de la collection).
 import { siPostgresql, siMysql, siMariadb, siOvh, siScaleway, siGithub, siGmail, siNotion, siOpenapiinitiative, siModelcontextprotocol } from "simple-icons";
-import { CloudIcon, FolderOpenIcon, HashIcon, MailIcon, type LucideIcon } from "lucide-react";
+import { CloudIcon, FolderOpenIcon, HashIcon, MailIcon, PickaxeIcon, type LucideIcon } from "lucide-react";
 
 type Brand = { path: string; hex: string };
 const BRANDS: Record<string, Brand> = {
   postgres: siPostgresql, mysql: siMysql, mariadb: siMariadb, ovh: siOvh, scaleway: siScaleway,
   github: siGithub, google: siGmail, notion: siNotion, openapi: siOpenapiinitiative, mcp: siModelcontextprotocol,
 };
-const PLAIN: Record<string, LucideIcon> = { smtp: MailIcon, s3: FolderOpenIcon, aws: CloudIcon, slack: HashIcon };
+const PLAIN: Record<string, LucideIcon> = { smtp: MailIcon, s3: FolderOpenIcon, aws: CloudIcon, slack: HashIcon, minecraft: PickaxeIcon };
 
 /** Couleur trop sombre pour le thème sombre : on suit la couleur du texte. */
 function dark(hex: string) {

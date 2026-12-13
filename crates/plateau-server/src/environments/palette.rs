@@ -138,7 +138,9 @@ pub async fn execute(
                 )
                 .await?
             } else {
-                tokio::time::timeout(std::time::Duration::from_secs(25), src.call(op, extract(&input)?))
+                // Le bot Minecraft marche ou mine : plus long qu'un appel web.
+                let limit = if src.kind == "minecraft" { 160 } else { 25 };
+                tokio::time::timeout(std::time::Duration::from_secs(limit), src.call(op, extract(&input)?))
                     .await?
             }
             .map_err(|e| anyhow::anyhow!("Échec de l’appel : {e}"))?;

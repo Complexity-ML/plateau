@@ -22,6 +22,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/services", post(connect))
         .route("/api/services/{id}/refresh", post(refresh))
+        .route("/api/services/available", axum::routing::get(available))
         .route("/api/services/{id}/infra", axum::routing::get(infra_code).put(set_infra_code))
 }
 
@@ -89,16 +90,17 @@ async fn connect(
     if name.is_empty() || name.len() > 120 {
         return Err(bad("Nom requis (120 caractères maximum)"));
     }
-    if !matches!(body.kind.as_str(), "openapi" | "mcp" | "postgres" | "mysql" | "smtp" | "s3" | "cloud") {
+    if !matches!(body.kind.as_str(), "openapi" | "mcp" | "postgres" | "mysql" | "smtp" | "s3" | "cloud" | "minecraft") {
         return Err(bad("Type de service inconnu"));
     }
-    use crate::environments::{database, files, infra, mail};
+    use crate::environments::{database, files, infra, mail, minecraft};
     // Ces services ont leur propre identification : le mot de passe ou la clé secrète va dans token.
-    let database = database::is_database(&body.kind) || matches!(body.kind.as_str(), "smtp" | "s3" | "cloud");
+    let database = database::is_database(&body.kind) || matches!(body.kind.as_str(), "smtp" | "s3" | "cloud" | "minecraft");
     let url = match body.kind.as_str() {
         "smtp" => mail::address(&body.host, body.port, &body.user, &body.from, if body.tls.is_empty() { "starttls" } else { &body.tls }),
         "s3" => files::address(&body.endpoint, &body.bucket, &body.region, &body.user),
         "cloud" => infra::address(&body.provider, &body.region),
+        "minecraft" => minecraft::address(&body.host, body.port, &body.user),
         _ if database => database::address(&body.kind, &body.host, body.port, &body.database, &body.user),
         _ => Ok(body.url.trim().to_string()),
     }
@@ -278,4 +280,9 @@ async fn set_infra_code(
         .execute(&s.db)
         .await?;
     Ok(Json(json!({"total": data.as_array().map_or(0, Vec::len)})))
+}
+
+/// Services qui demandent un composant installé sur ce serveur.
+async fn available() -> Json<Value> {
+    Json(json!({"minecraft": crate::environments::minecraft::available()}))
 }
